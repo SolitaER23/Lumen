@@ -9,6 +9,7 @@ import com.google.gson.JsonObject
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.HttpException
+import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
@@ -23,8 +24,21 @@ data class Album(
     val year: Int,
 )
 
-/** 一行歌词：startMs 为 0 表示无时间轴（纯文本歌词） */
-data class LyricLine(val startMs: Long, val text: String)
+/**
+ * 一段逐字 / 逐音节时间片（OpenSubsonic songLyrics v2 enhanced 的 cue）。
+ *
+ * start/end 是 [LyricLine.text] 内的字符下标（含头不含尾）：
+ * 响应里的 byteStart/byteEnd 是 UTF-8 字节偏移，解析时已经换算成字符，
+ * 渲染时可以直接拿去给 AnnotatedString 打样式。
+ */
+data class LyricWord(val startMs: Long, val endMs: Long, val start: Int, val end: Int)
+
+/** 一行歌词：startMs 为 0 表示无时间轴（纯文本歌词）；words 非空表示有逐字时间片 */
+data class LyricLine(
+    val startMs: Long,
+    val text: String,
+    val words: List<LyricWord> = emptyList(),
+)
 
 data class Artist(
     val id: String,
@@ -156,6 +170,139 @@ internal fun parseArtistDetail(root: JSONObject): Pair<Artist, List<Album>>? {
     return artist to albums
 }
 
+
+// ---------------------------------------------------------------------------
+// 歌词：OpenSubsonic songLyrics（含 v2 enhanced 的逐字 cueLine）
+// ---------------------------------------------------------------------------
+
+/**
+ * UTF-8 字节区间 → 字符下标区间（含头不含尾）。
+ *
+ * enhanced 响应的 cue 用 byteStart/byteEnd 指向 cueLine.value 的 **UTF-8 字节**偏移，
+ * 而 Compose 的 AnnotatedString 要的是字符下标；中文一个字 3 字节，不能直接当字符用。
+ * 偏移落不到字符边界（服务端算错）时返回 null，由调用方跳过该片。
+ */
+internal fun utf8CharSpan(value: String, byteStart: Int, byteEnd: Int): Pair<Int, Int>? {
+    if (byteStart < 0 || byteEnd <= byteStart) return null
+    val bytes = value.toByteArray(Charsets.UTF_8)
+    if (byteEnd > bytes.size) return null
+
+    fun charIndexAt(byteOffset: Int): Int? {
+        if (byteOffset == bytes.size) return value.length
+        var bi = 0
+        var ci = 0
+        while (bi < bytes.size) {
+            if (bi == byteOffset) return ci
+            val b = bytes[bi].toInt() and 0xFF
+            val len = when {
+                b < 0x80 -> 1
+                b and 0xE0 == 0xC0 -> 2
+                b and 0xF0 == 0xE0 -> 3
+                b and 0xF8 == 0xF0 -> 4
+                else -> return null
+            }
+            if (bi + len > bytes.size) return null
+            bi += len
+            ci++
+        }
+        return null
+    }
+
+    val start = charIndexAt(byteStart) ?: return null
+    val end = charIndexAt(byteEnd) ?: return null
+    if (end <= start) return null
+    return start to end
+}
+
+/**
+ * getLyricsBySongId 的响应根节点 → 歌词行。
+ *
+ * - 只取 kind=main：enhanced=true 时服务端还会返回 translation / pronunciation 层，
+ *   不能因为它们在前面就把翻译当正文；
+ * - 有 cueLine 时按 index 合成逐字时间片，没有就退回 line 的行级时间轴；
+ * - offset 为正值表示歌词提前出现，所以显示时间 = start - offset。
+ */
+internal fun parseStructuredLyrics(root: JSONObject): List<LyricLine>? {
+    val entries = root.optJSONObject("lyricsList")?.optJSONArray("structuredLyrics") ?: return null
+    var main: JSONObject? = null
+    for (i in 0 until entries.length()) {
+        val o = entries.optJSONObject(i) ?: continue
+        if (o.optString("kind").ifBlank { "main" } == "main") {
+            main = o
+            break
+        }
+    }
+    // 老服务端（songLyrics v1）不返回 kind，取第一个有条目的
+    val structured = main ?: run {
+        for (i in 0 until entries.length()) {
+            val o = entries.optJSONObject(i) ?: continue
+            if (o.optJSONArray("line") != null || o.optJSONArray("cueLine") != null) return@run o
+        }
+        null
+    } ?: return null
+
+    val offset = structured.optLong("offset", 0L)
+    fun displayTime(ms: Long): Long = (ms - offset).coerceAtLeast(0L)
+
+    val lineArr = structured.optJSONArray("line")
+    val cueArr = structured.optJSONArray("cueLine")
+    val out = ArrayList<LyricLine>(lineArr?.length() ?: 0)
+
+    if (cueArr != null && cueArr.length() > 0) {
+        for (i in 0 until cueArr.length()) {
+            val cueLine = cueArr.optJSONObject(i) ?: continue
+            val text = cueLine.optString("value")
+            if (text.isBlank()) continue
+            val index = cueLine.optInt("index", i)
+            val parent = lineArr?.optJSONObject(index)
+            val rawStart = if (cueLine.has("start")) {
+                cueLine.optLong("start", 0L)
+            } else {
+                parent?.optLong("start", 0L) ?: 0L
+            }
+            out.add(LyricLine(displayTime(rawStart), text, parseCues(cueLine.optJSONArray("cue"), text, ::displayTime)))
+        }
+    } else if (lineArr != null) {
+        for (i in 0 until lineArr.length()) {
+            val o = lineArr.optJSONObject(i) ?: continue
+            val text = o.optString("value")
+            if (text.isBlank()) continue
+            out.add(LyricLine(displayTime(o.optLong("start", 0L)), text))
+        }
+    }
+    if (out.isEmpty()) return null
+    out.sortBy { it.startMs }
+    return fillWordEnds(out)
+}
+
+/** cueLine.cue → 逐字时间片；byte 偏移换成字符偏移，换不出来（越界/不在字符边界）就跳过。 */
+private fun parseCues(cues: JSONArray?, text: String, displayTime: (Long) -> Long): List<LyricWord> {
+    if (cues == null || cues.length() == 0) return emptyList()
+    val out = ArrayList<LyricWord>(cues.length())
+    for (i in 0 until cues.length()) {
+        val c = cues.optJSONObject(i) ?: continue
+        val span = utf8CharSpan(text, c.optInt("byteStart", -1), c.optInt("byteEnd", -1)) ?: continue
+        val start = displayTime(c.optLong("start", 0L))
+        val end = if (c.has("end")) displayTime(c.optLong("end", start)) else start
+        out.add(LyricWord(startMs = start, endMs = end.coerceAtLeast(start), start = span.first, end = span.second))
+    }
+    return out
+}
+
+/**
+ * 没有 end 的逐字片（Enhanced LRC 只有开始时间那类）：
+ * 用下一片的开始补齐，最后一片用下一行的开始（末行再加 4 秒），保证每片都有正时长。
+ */
+private fun fillWordEnds(lines: List<LyricLine>): List<LyricLine> = lines.mapIndexed { index, line ->
+    if (line.words.isEmpty()) return@mapIndexed line
+    val lineEnd = lines.getOrNull(index + 1)?.startMs ?: (line.startMs + 4_000L)
+    val words = line.words.mapIndexed { wi, w ->
+        if (w.endMs > w.startMs) return@mapIndexed w
+        val next = line.words.getOrNull(wi + 1)?.startMs ?: lineEnd
+        w.copy(endMs = next.coerceAtLeast(w.startMs + 1L))
+    }
+    line.copy(words = words)
+}
 /** `search3` → (艺人, 专辑) */
 internal fun parseSearch(root: JSONObject): Pair<List<Artist>, List<Album>> {
     val r = root.optJSONObject("searchResult3") ?: return emptyList<Artist>() to emptyList()
@@ -336,20 +483,48 @@ class SubsonicClient(cfg: ServerConfig, saltOverride: String? = null) {
         )
     }
 
-    /** 歌词：优先 OpenSubsonic 的 getLyricsBySongId（带时间轴），退回旧的 getLyrics 纯文本 */
-    fun lyrics(trackId: String, title: String, artist: String): List<LyricLine>? {
-        val byId = runCatching { get("getLyricsBySongId.view", mapOf("id" to trackId)) }.getOrNull()
-        byId?.optJSONObject("lyricsList")?.optJSONArray("structuredLyrics")?.let { arr ->
+    /** songLyrics 扩展是否支持 v2（enhanced=true）；每个客户端只探测一次。 */
+    private var enhancedLyricsSupported: Boolean? = null
+
+    private fun supportsEnhancedLyrics(): Boolean {
+        enhancedLyricsSupported?.let { return it }
+        val supported = runCatching {
+            val root = get("getOpenSubsonicExtensions.view")
+            val arr = root.optJSONArray("openSubsonicExtensions") ?: return@runCatching false
             for (i in 0 until arr.length()) {
-                val lines = arr.getJSONObject(i).optJSONArray("line") ?: continue
-                val out = mutableListOf<LyricLine>()
-                for (j in 0 until lines.length()) {
-                    val o = lines.getJSONObject(j)
-                    val v = o.optString("value")
-                    if (v.isNotBlank()) out.add(LyricLine(o.optLong("start"), v))
-                }
-                if (out.isNotEmpty()) return out
+                val o = arr.optJSONObject(i) ?: continue
+                if (o.optString("name") != "songLyrics") continue
+                val versions = o.optJSONArray("versions") ?: return@runCatching false
+                return@runCatching (0 until versions.length()).any { versions.optInt(it) >= 2 }
             }
+            false
+        }.getOrDefault(false)
+        enhancedLyricsSupported = supported
+        return supported
+    }
+
+    /**
+     * 歌词：优先 OpenSubsonic 的 getLyricsBySongId。
+     *
+     * 服务端声明 songLyrics v2 时带 `enhanced=true`：只有 enhanced 才会返回 cueLine
+     * （逐字/逐音节时间片）与 kind=main/translation/pronunciation 的完整列表。
+     * 不支持就退回行级时间轴的老响应，再退回 getLyrics 纯文本。
+     */
+    fun lyrics(trackId: String, title: String, artist: String): List<LyricLine>? {
+        val enhanced = supportsEnhancedLyrics()
+        var byId = runCatching {
+            if (enhanced) {
+                get("getLyricsBySongId.view", mapOf("id" to trackId, "enhanced" to "true"))
+            } else {
+                get("getLyricsBySongId.view", mapOf("id" to trackId))
+            }
+        }.getOrNull()
+        if (byId == null && enhanced) {
+            // 个别服务端对不认识的参数可能直接报错：退回不带 enhanced 的同类请求
+            byId = runCatching { get("getLyricsBySongId.view", mapOf("id" to trackId)) }.getOrNull()
+        }
+        byId?.let { root ->
+            parseStructuredLyrics(root)?.takeIf { it.isNotEmpty() }?.let { return it }
         }
         val legacy = runCatching {
             get("getLyrics.view", mapOf("artist" to artist, "title" to title))

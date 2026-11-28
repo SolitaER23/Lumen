@@ -4,10 +4,10 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 版本 | `0.95.0` / `versionCode 235` |
-| APK | `Lumen-0.95.0.apk` |
-| 文件大小 | `3,226,762` 字节（约 3.1 MiB） |
-| SHA-256 | `E77B0F3F2EF695243106061C6DDD0836EA4AC984EBC7CB1792A313F974670F44` |
+| 版本 | `0.96.0` / `versionCode 236` |
+| APK | `Lumen-0.96.0.apk` |
+| 文件大小 | `3,294,083` 字节（约 3.1 MiB） |
+| SHA-256 | `D5B6F4F5A753602835714E20D201280F4885B09FF76DBABC0CCAE8B51CB78A52` |
 | 签名证书 DN | `CN=Lumen, OU=Release, O=Lumen, L=Shanghai, ST=Shanghai, C=CN` |
 | 证书 SHA-256 | `c1b188500af0f966cfebec1c58de8908c8cccc4b3b6a65250fab02d43bd60a37` |
 | 最低系统 | Android 8.0（API 26） |
@@ -47,12 +47,12 @@
 校验示例：
 
 ```bash
-sha256sum Lumen-0.95.0.apk
-# 应输出 E77B0F3F2EF695243106061C6DDD0836EA4AC984EBC7CB1792A313F974670F44
+sha256sum Lumen-0.96.0.apk
+# 应输出 D5B6F4F5A753602835714E20D201280F4885B09FF76DBABC0CCAE8B51CB78A52
 ```
 
 ```bash
-apksigner verify --print-certs Lumen-0.95.0.apk
+apksigner verify --print-certs Lumen-0.96.0.apk
 # 证书 SHA-256 应为 c1b188500af0f966cfebec1c58de8908c8cccc4b3b6a65250fab02d43bd60a37
 ```
 

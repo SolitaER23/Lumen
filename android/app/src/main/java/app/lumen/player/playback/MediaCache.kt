@@ -1,9 +1,13 @@
 package app.lumen.player.playback
 
 import android.content.Context
+import android.net.Uri
 import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheKeyFactory
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
@@ -58,6 +62,22 @@ object MediaCache {
 
     private fun trackIdOf(uri: android.net.Uri): String? =
         runCatching { uri.getQueryParameter("id") }.getOrNull()?.takeIf { it.isNotBlank() }
+
+    /**
+     * 播放用的数据源：HTTP(S) 走流缓存；本地文件（已下载音频）直接读文件。
+     *
+     * 已下载的音频以 `file://` 交给 ExoPlayer（见 Downloads.localAudioUrl）。如果仍然经过
+     * CacheDataSource，会把本地文件再复制进 512 MB 流缓存（双倍占用、还会被 LRU 淘汰），
+     * 所以这里按 scheme 路由：file/content 直读，其余仍走缓存。
+     */
+    fun playbackDataSourceFactory(ctx: Context): DataSource.Factory {
+        val cached = cacheDataSourceFactory(ctx)
+        val direct = DefaultDataSource.Factory(ctx.applicationContext)
+        return object : DataSource.Factory {
+            override fun createDataSource(): DataSource =
+                RoutingDataSource(cached.createDataSource(), direct.createDataSource())
+        }
+    }
 
     fun cacheDataSourceFactory(ctx: Context): CacheDataSource.Factory {
         val http = DefaultHttpDataSource.Factory()
@@ -127,4 +147,41 @@ object MediaCache {
             .filter { it.isFile }
             .sumOf { it.length() }
     }.getOrDefault(0L)
+}
+/**
+ * 按 URI scheme 选择数据源：本地文件直读，网络请求走流缓存。
+ * 只做转发，真正的打开/读取/关闭都交给被选中的 DataSource。
+ */
+@androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
+private class RoutingDataSource(
+    private val cached: DataSource,
+    private val direct: DataSource,
+) : DataSource {
+    private var active: DataSource? = null
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        cached.addTransferListener(transferListener)
+        direct.addTransferListener(transferListener)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        val scheme = dataSpec.uri.scheme
+        val target = if (scheme == null || scheme == "http" || scheme == "https") cached else direct
+        active = target
+        return target.open(dataSpec)
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        val source = active ?: throw IllegalStateException("DataSource 尚未 open")
+        return source.read(buffer, offset, length)
+    }
+
+    override fun getUri(): Uri? = active?.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> = active?.responseHeaders ?: emptyMap()
+
+    override fun close() {
+        active?.close()
+        active = null
+    }
 }

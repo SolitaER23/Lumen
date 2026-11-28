@@ -77,8 +77,8 @@ android {
         applicationId = "app.lumen.player"
         minSdk = 26
         targetSdk = 37
-        versionCode = 235
-        versionName = "0.95.0"
+        versionCode = 236
+        versionName = "0.96.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a") }
         buildConfigField("String", "LEGAL_VERSION", "\"" + legalVersion + "\"")
@@ -149,6 +149,8 @@ dependencies {
     }
 
     implementation("androidx.core:core-ktx:1.19.1")
+    // SAF 目录选择：用户自定义下载目录时用 DocumentFile 读写树内文档
+    implementation("androidx.documentfile:documentfile:1.0.0")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     implementation("androidx.compose.ui:ui")

@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,6 +43,9 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
@@ -234,7 +238,11 @@ fun LyricsView(
                 LyricsViewLine(
                     isActive = isActive,
                     content = line.content,
+                    words = line.words,
                     contentColor = if (isActive) activeColor else inactiveColor,
+                    activeColor = activeColor,
+                    inactiveColor = inactiveColor,
+                    positionProvider = { state.position },
                     fontSize = fontSize,
                     fontWeight = fontWeight,
                     lineHeight = lineHeight,
@@ -259,7 +267,11 @@ private data class ItemInfo(val offsetY: Int, val height: Int)
 private fun LyricsViewLine(
     isActive: Boolean,
     content: String,
+    words: List<Lyrics.Line.Word>,
     contentColor: Color,
+    activeColor: Color,
+    inactiveColor: Color,
+    positionProvider: () -> Long,
     fontSize: TextUnit,
     fontWeight: FontWeight,
     lineHeight: TextUnit,
@@ -297,6 +309,35 @@ private fun LyricsViewLine(
                 alpha = value
             }
         }
+    }
+
+    // 逐字：当前唱到第几片。derivedStateOf 只在行号真的变化时触发重组，
+    // 播放位置每 250ms 变一次不会重排这一行。
+    val wordIndexState = remember(content, words) {
+        derivedStateOf {
+            var index = -1
+            for (i in words.indices) {
+                if (words[i].startAt <= positionProvider()) index = i else break
+            }
+            index
+        }
+    }
+    val wordMode = isActive && words.isNotEmpty()
+    val activeWord = if (wordMode) wordIndexState.value else -1
+    val styledText = if (wordMode) {
+        remember(content, words, activeWord) {
+            buildAnnotatedString {
+                append(content)
+                // 唱过的字用高亮色，没唱到的压暗：与未激活行同一视觉层级
+                val unsung = inactiveColor.copy(alpha = 0.45f)
+                words.forEachIndexed { i, w ->
+                    if (w.start >= w.end || w.end > content.length) return@forEachIndexed
+                    addStyle(SpanStyle(color = if (i <= activeWord) activeColor else unsung), w.start, w.end)
+                }
+            }
+        }
+    } else {
+        null
     }
 
     val interactionSource = remember { MutableInteractionSource() }
@@ -341,14 +382,14 @@ private fun LyricsViewLine(
             ),
     ) {
         Text(
-            text = content,
+            text = styledText ?: AnnotatedString(content),
+            color = if (wordMode) inactiveColor else contentColor,
             modifier = Modifier.graphicsLayer {
                 transformOrigin = TransformOrigin(0f, 1f)
                 scaleX = scale
                 scaleY = scale
                 this.alpha = alpha
             },
-            color = contentColor,
             fontSize = fontSize,
             fontWeight = fontWeight,
             lineHeight = lineHeight,

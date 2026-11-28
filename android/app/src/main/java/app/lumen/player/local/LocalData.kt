@@ -8,6 +8,7 @@ import app.lumen.player.data.LyricsCache
 import app.lumen.player.data.Ratings
 import app.lumen.player.data.SettingsStore
 import app.lumen.player.data.StatsStore
+import app.lumen.player.downloads.Downloads
 import app.lumen.player.playback.MediaCache
 import app.lumen.player.playback.PlaybackEngine
 import app.lumen.player.playback.PlaybackStateStore
@@ -38,7 +39,8 @@ object LocalData {
         runCatching { PlaybackEngine.peek()?.stopAndClear() }
 
         withContext(Dispatchers.IO) {
-            // 2) 媒体缓存（在线播放的流缓存）+ 封面缓存
+            // 2) 下载（音频/封面/歌词 + 元数据）与媒体缓存
+            runCatching { Downloads.clearAll(app) }
             runCatching { MediaCache.clearAllCache(app) }
             runCatching { MediaCache.clearImageCache(app) }
 

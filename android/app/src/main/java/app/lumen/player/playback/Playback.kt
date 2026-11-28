@@ -39,6 +39,15 @@ class Playback(private val ctx: Context) {
     /** 播放地址提供者：Activity 登录后注入（要区分 m4a 转码） */
     var urlFor: (Track) -> String = { "" }
 
+    /**
+     * 曲目真正开始播放时的回调（自动下载入口）。
+     *
+     * 放在播放器层而不是 Compose 的 LaunchedEffect：后台播放/锁屏切歌时 Activity 可能已停止，
+     * 但播放器仍在跑；只有这里能保证「每一首开始播放的歌」都触发一次自动下载。
+     * 重复触发由 Downloads 的唯一键去重。
+     */
+    var onTrackStarted: ((Track) -> Unit)? = null
+
     /** 切歌音量渐变时长（毫秒，0 = 关闭） */
     var fadeMs: Long = 260L
 
@@ -52,7 +61,7 @@ class Playback(private val ctx: Context) {
     val player: ExoPlayer = run {
         // 在线播放共用同一个 SimpleCache（MediaCache），听过的段落再次播放直接命中
         ExoPlayer.Builder(ctx)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(MediaCache.cacheDataSourceFactory(ctx)))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(MediaCache.playbackDataSourceFactory(ctx)))
             .build()
             .also { p ->
                 // 媒体用途 + 自动处理音频焦点（来电/其他应用播放时让路）
@@ -116,6 +125,9 @@ class Playback(private val ctx: Context) {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 playing = isPlaying
                 refreshPlayIntent()
+                if (isPlaying) {
+                    current?.let { track -> runCatching { onTrackStarted?.invoke(track) } }
+                }
                 app.lumen.player.util.Logx.i("LumenPlay", "isPlaying=$isPlaying state=${player.playbackState} pwr=${player.playWhenReady}")
             }
 
@@ -129,7 +141,13 @@ class Playback(private val ctx: Context) {
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 index = player.currentMediaItemIndex
-                if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) coverDirection = 1
+                if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) {
+                    coverDirection = 1
+                    val track = queue.getOrNull(index)
+                    if (player.isPlaying && track != null) {
+                        runCatching { onTrackStarted?.invoke(track) }
+                    }
+                }
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -276,6 +294,7 @@ class Playback(private val ctx: Context) {
         startFadeIn()
         index = startIndex
         refreshPlayIntent()
+        runCatching { onTrackStarted?.invoke(tracks[startIndex]) }
     }
 
     /** 随机播放整张专辑：洗牌后从头播，队列顺序即随机顺序 */

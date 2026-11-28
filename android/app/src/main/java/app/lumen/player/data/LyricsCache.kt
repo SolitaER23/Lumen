@@ -24,7 +24,18 @@ object LyricsCache {
         if (arr.length() == 0) return null
         (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
-            LyricLine(o.optLong("t"), o.optString("s"))
+            // 逐字时间片存成紧凑数组：[startMs, endMs, charStart, charEnd]
+            val wordsArr = o.optJSONArray("w")
+            val words = if (wordsArr == null) {
+                emptyList()
+            } else {
+                (0 until wordsArr.length()).mapNotNull { k ->
+                    val w = wordsArr.optJSONArray(k) ?: return@mapNotNull null
+                    if (w.length() < 4) return@mapNotNull null
+                    LyricWord(w.optLong(0), w.optLong(1), w.optInt(2), w.optInt(3))
+                }
+            }
+            LyricLine(o.optLong("t"), o.optString("s"), words)
         }
     }.getOrNull()
 
@@ -32,10 +43,24 @@ object LyricsCache {
         runCatching {
             if (lines.isEmpty()) return
             val arr = JSONArray()
-            lines.forEach { arr.put(JSONObject().put("t", it.startMs).put("s", it.text)) }
+            lines.forEach { line ->
+                val o = JSONObject().put("t", line.startMs).put("s", line.text)
+                if (line.words.isNotEmpty()) {
+                    val wordsArr = JSONArray()
+                    line.words.forEach { w ->
+                        wordsArr.put(JSONArray().put(w.startMs).put(w.endMs).put(w.start).put(w.end))
+                    }
+                    o.put("w", wordsArr)
+                }
+                arr.put(o)
+            }
             dir(ctx).mkdirs()
             fileOf(ctx, trackId).writeText(arr.toString())
         }
+    }
+
+    fun remove(ctx: Context, trackId: String) {
+        runCatching { fileOf(ctx, trackId).delete() }
     }
 
     fun bytes(ctx: Context): Long = runCatching {

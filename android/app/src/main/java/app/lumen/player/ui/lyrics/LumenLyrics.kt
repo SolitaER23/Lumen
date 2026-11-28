@@ -47,6 +47,9 @@ fun lyricsFrom(lines: List<LyricLine>, durationMs: Long = 0L): Lyrics? {
             content = sorted[i].text,
             startAt = start,
             durationMillis = duration,
+            words = sorted[i].words.map { w ->
+                Lyrics.Line.Word(startAt = w.startMs, endAt = w.endMs, start = w.start, end = w.end)
+            },
         )
     }
     return Lyrics(

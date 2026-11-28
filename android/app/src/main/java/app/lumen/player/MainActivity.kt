@@ -76,6 +76,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -120,12 +121,14 @@ import app.lumen.player.data.ServerConfig
 import app.lumen.player.data.SettingsStore
 import app.lumen.player.data.SubsonicClient
 import app.lumen.player.data.Track
+import app.lumen.player.downloads.Downloads
 import app.lumen.player.playback.Playback
 import app.lumen.player.playback.MediaCache
 import app.lumen.player.playback.PlaybackEngine
 import app.lumen.player.playback.PlaybackService
 import app.lumen.player.ui.AlbumScreen
 import app.lumen.player.ui.ArtistScreen
+import app.lumen.player.ui.DownloadsScreen
 import app.lumen.player.ui.SearchScreen
 import androidx.compose.ui.graphics.toArgb
 import app.lumen.player.ui.FallbackScheme
@@ -357,6 +360,7 @@ private fun App() {
         6 -> "search"
         7 -> "stats"
         11 -> "changelog"
+        15 -> "downloads"
         12 -> "privacy"
         13 -> "terms"
         14 -> "lyrics"
@@ -652,6 +656,34 @@ private fun App() {
     val coverOf = remember(client) { { id: String -> client.coverUrl(id) } }
     val scope = rememberCoroutineScope()
 
+    // 下载快照：全应用同一份 StateFlow。这里按当前账号作用域派生三个"结果型"状态，
+    // 只有真正影响界面的值变化（某首下载完成/被删除）才让首页与设置页重组；
+    // 字节级进度每 250ms 变化，但不会把 HashSet/计数重新发一遍。
+    val downloadEntries by Downloads.entries.collectAsState()
+    val downloadScope = remember(cfg, activeAccountId) { Downloads.scopeOf(SettingsStore.identity(ctx)) }
+    val downloadedTrackIds by remember(downloadScope) {
+        androidx.compose.runtime.derivedStateOf {
+            downloadEntries.filter { it.scope == downloadScope && it.downloaded }
+                .mapTo(HashSet()) { it.trackId }
+        }
+    }
+    val downloadingTrackIds by remember(downloadScope) {
+        androidx.compose.runtime.derivedStateOf {
+            downloadEntries.filter { it.scope == downloadScope && it.active && !it.waitingForWifi }
+                .mapTo(HashSet()) { it.trackId }
+        }
+    }
+    val downloadCount by remember(downloadScope) {
+        androidx.compose.runtime.derivedStateOf {
+            downloadEntries.count { it.scope == downloadScope && it.downloaded }
+        }
+    }
+    val downloadBytes by remember(downloadScope) {
+        androidx.compose.runtime.derivedStateOf {
+            downloadEntries.filter { it.scope == downloadScope }.sumOf { it.totalResourceBytes }
+        }
+    }
+
     fun reloadForAccount(c: ServerConfig) {
         // 先停播并清空队列，避免旧账号的曲目/进度串到新账号
         app.lumen.player.playback.PlaybackEngine.get(ctx).stopAndClear()
@@ -757,8 +789,13 @@ private fun App() {
     // 全进程唯一播放器：Activity 与前台服务（通知/锁屏）共用
     val playback = remember(client) {
         PlaybackEngine.get(ctx).also { p ->
-            p.urlFor = { t -> streamUrl(client, t) }
+            // 已下载音频直接读本地文件（MediaCache 对 file:// 会绕过流缓存），否则走网络流
+            p.urlFor = { t -> Downloads.localAudioUrl(ctx, t.id) ?: streamUrl(client, t) }
             p.transcodeUrl = { t -> client.streamUrl(t.id) + "&format=mp3&maxBitRate=320" }
+            // 自动下载入口放在播放器层：锁屏/后台连续播放时 Compose effect 可能已停，
+            // 但播放器仍在切歌；唯一键保证重复回调不会重复下载。
+            val appCtx = ctx.applicationContext
+            p.onTrackStarted = { t -> Downloads.autoDownload(appCtx, t, client) }
         }
     }
     // 纯同步赋值：不需要协程，也不需要 effect 节点
@@ -858,6 +895,13 @@ private fun App() {
         }
     }
     val current = playback.current
+
+    // 登录/切换账号后恢复上次未完成的下载（进程被杀、重启后继续；.part 会续传）
+    LaunchedEffect(loggedIn, cfg) {
+        if (loggedIn) {
+            withContext(Dispatchers.IO) { Downloads.resume(ctx, client) }
+        }
+    }
 
     // 封面分档预热：切歌时把播放页要用的 600px 版本放进 Coil 缓存，
     LaunchedEffect(current?.albumId) {
@@ -1109,6 +1153,9 @@ private fun App() {
                         onOpenChangelog = { navigate(NavKey(11, null)) },
                         onOpenPrivacy = { navigate(NavKey(12, null)) },
                         onOpenTerms = { navigate(NavKey(13, null)) },
+                        onOpenDownloads = { navigate(NavKey(15, null)) },
+                        downloadCount = downloadCount,
+                        downloadBytes = downloadBytes,
                         onClearSongCache = {
                             withContext(Dispatchers.IO) { MediaCache.clearAllCache(ctx) }
                         },
@@ -1132,6 +1179,11 @@ private fun App() {
                             loading = false
                             error = null
                         },
+                    )
+                    key.screen == 15 -> DownloadsScreen(
+                        onBack = { goBack() },
+                        client = client,
+                        scope = downloadScope,
                     )
                     key.screen == 14 -> app.lumen.player.ui.LyricsFullscreenScreen(
                         title = current?.title ?: "",
@@ -1249,6 +1301,8 @@ private fun App() {
                         AlbumScreen(
                             album = album,
                             tracks = albumTracksCache[album.id].orEmpty(),
+                            downloadedTrackIds = downloadedTrackIds,
+                            downloadingTrackIds = downloadingTrackIds,
                             coverUrl = client.coverUrl(album.coverId),
                             currentTrackId = current?.id,
                             // 按钮状态完全由播放器推导：playing 来自 ExoPlayer 回调，

@@ -1,5 +1,8 @@
 package app.lumen.player.ui
 
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -74,6 +77,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.documentfile.provider.DocumentFile
 
 /** 设置页：账号、外观、播放、存储、语言与关于。 */
 @Composable
@@ -84,6 +88,9 @@ fun SettingsScreen(
     onClearSongCache: suspend () -> Unit = {},
     onClearImageCache: suspend () -> Unit = {},
     onClearLyricsCache: suspend () -> Unit = {},
+    onOpenDownloads: () -> Unit = {},
+    downloadCount: Int = 0,
+    downloadBytes: Long = 0L,
     contrast: Float = 0f,
     onContrast: (Float) -> Unit = {},
     themeMode: String = "system",
@@ -122,6 +129,37 @@ fun SettingsScreen(
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val haptics = rememberLumenHaptics()
     var freed by remember { mutableStateOf(false) }
+    var downloadTreeLabel by remember { mutableStateOf(app.lumen.player.downloads.DownloadSettings.treeLabel(ctx)) }
+    // SAF 目录选择：只取持久化写权限，之后下载按树 URI 写入，不申请存储权限
+    val directoryPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            val saved = runCatching {
+                ctx.contentResolver.takePersistableUriPermission(uri, flags)
+                true
+            }.getOrDefault(false)
+            if (saved) {
+                val label = runCatching { DocumentFile.fromTreeUri(ctx, uri)?.name }
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: uri.lastPathSegment
+                    ?: uri.toString()
+                app.lumen.player.downloads.DownloadSettings.setTree(ctx, uri.toString(), label)
+                downloadTreeLabel = label
+                android.widget.Toast.makeText(
+                    ctx,
+                    L10n.tf("之后下载的歌曲将保存到该目录", "New downloads will be saved to this folder"),
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            } else {
+                android.widget.Toast.makeText(
+                    ctx,
+                    L10n.tf("无法获取该目录的写入权限，请换一个目录", "Could not obtain write access to this folder"),
+                    android.widget.Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
+    }
     var showAccounts by remember { mutableStateOf(false) }
     var showAdd by remember { mutableStateOf(false) }
     var confirmWipe by remember { mutableStateOf(false) }
@@ -237,9 +275,46 @@ fun SettingsScreen(
                 }
             }
 
-            // 02 外观
+            // 02 下载：独立入口，放在账号之后、外观之前，避免被底部迷你播放条长期遮挡
             item {
-                ExpressiveSection("02", L10n.t("外观")) {
+                ExpressiveSection("02", L10n.t("下载")) {
+                    DownloadManagerEntry(
+                        count = downloadCount,
+                        bytes = downloadBytes,
+                        onClick = {
+                            haptics.navigate()
+                            onOpenDownloads()
+                        },
+                    )
+                    DownloadLocationRow(
+                        custom = app.lumen.player.downloads.DownloadSettings.treeUri(ctx) != null,
+                        usable = app.lumen.player.downloads.DownloadSettings.treeUsable(ctx),
+                        label = downloadTreeLabel ?: if (app.lumen.player.downloads.DownloadSettings.treeUri(ctx) != null) {
+                            L10n.t("外部目录")
+                        } else {
+                            L10n.t("应用内部存储")
+                        },
+                        onPick = {
+                            haptics.navigate()
+                            runCatching { directoryPicker.launch(null) }
+                        },
+                        onReset = {
+                            haptics.tap()
+                            app.lumen.player.downloads.DownloadSettings.clearTree(ctx)
+                            downloadTreeLabel = null
+                            android.widget.Toast.makeText(
+                                ctx,
+                                L10n.tf("新下载已恢复保存到应用内部存储", "New downloads now use app storage again"),
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                        },
+                    )
+                }
+            }
+
+            // 03 外观
+            item {
+                ExpressiveSection("03", L10n.t("外观")) {
             var showAppearance by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
             // 单入口也要有"外观"的样子：左侧一块由当前配色生成的预览块，
             // 右侧标题 + 当前主题摘要，整行占满卡片宽度（旧版是"窄条浮在大卡片里"，上下留白失衡）。
@@ -337,9 +412,9 @@ fun SettingsScreen(
                 }
             }
 
-            // 03 播放（衔接相关设置从「外观」移出）
+            // 04 播放（衔接相关设置从「外观」移出）
             item {
-                ExpressiveSection("03", L10n.t("播放")) {
+                ExpressiveSection("04", L10n.t("播放")) {
                     SettingLabel(L10n.t("切歌淡入淡出"), L10n.t("旧曲淡出，新曲淡入"))
                     SegmentedControl(
                         labels = listOf(L10n.t("关闭"), L10n.t("短"), L10n.t("标准"), L10n.t("长")),
@@ -350,9 +425,9 @@ fun SettingsScreen(
             }
 
 
-            // 04 存储：三类缓存分开管理，主按钮只清歌曲缓存
+            // 05 存储：三类缓存分开管理
             item {
-                ExpressiveSection("04", L10n.t("存储")) {
+                ExpressiveSection("05", L10n.t("存储")) {
                     CacheRow(
                         title = L10n.t("歌曲缓存"),
                         size = cacheSongs,
@@ -373,9 +448,9 @@ fun SettingsScreen(
                     )
                 }
             }
-            // 05 语言
+            // 06 语言
             item {
-                ExpressiveSection("05", L10n.tf("语言", "Language")) {
+                ExpressiveSection("06", L10n.tf("语言", "Language")) {
                     SegmentedControl(
                         labels = listOf(
                             L10n.tf("跟随系统", "System"),
@@ -388,9 +463,9 @@ fun SettingsScreen(
                 }
             }
 
-            // 06 关于：检查更新紧跟版本号；隐私条款并入关于；使用引导在问题反馈上方
+            // 07 关于：检查更新紧跟版本号；隐私条款并入关于；使用引导在问题反馈上方
             item {
-                ExpressiveSection("06", L10n.t("关于")) {
+                ExpressiveSection("07", L10n.t("关于")) {
                     AboutRow(
                         L10n.t("版本"),
                         "v${versionName.ifBlank { "—" }}",
@@ -960,4 +1035,169 @@ private fun AddAccountDialog(onDismiss: () -> Unit, onConfirm: (String, String, 
             ) { Text(L10n.t("取消")) }
         },
     )
+}
+/**
+ * 设置页的「下载管理」入口：图标 + 标题 + 当前账号的下载数量/占用 + 箭头。
+ * 数据由 MainActivity 从 Downloads.entries 计算，下载完成/删除后会实时刷新。
+ */
+@Composable
+private fun DownloadManagerEntry(count: Int, bytes: Long, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.large,
+        color = scheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(scheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    YoinSymbols.DownloadDone,
+                    contentDescription = null,
+                    tint = scheme.onPrimaryContainer,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    L10n.t("下载管理"),
+                    style = MaterialTheme.typography.titleSmallEmphasized,
+                    color = scheme.onSurface,
+                )
+                Text(
+                    if (count <= 0) {
+                        L10n.t("播放歌曲时自动下载音频、封面与歌词")
+                    } else {
+                        L10n.tf(
+                            count.toString() + " 首 · " + formatDownloadSize(bytes),
+                            count.toString() + " tracks · " + formatDownloadSize(bytes),
+                        )
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            Text(
+                "\u203A",
+                style = MaterialTheme.typography.titleMedium,
+                color = scheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+private fun formatDownloadSize(bytes: Long): String {
+    if (bytes <= 0L) return "0 MB"
+    if (bytes < 1024L) return bytes.toString() + " B"
+    val kb = bytes / 1024.0
+    return if (kb < 1024.0) {
+        String.format(java.util.Locale.ROOT, "%.0f KB", kb)
+    } else {
+        String.format(java.util.Locale.ROOT, "%.1f MB", kb / 1024.0)
+    }
+}
+/**
+ * 下载目录入口：默认应用内部目录；点击用 SAF 选择任意可写目录。
+ * 只影响**新下载**——已有记录保存了各自的存储根，换目录后仍可继续管理/播放/删除。
+ */
+@Composable
+private fun DownloadLocationRow(
+    custom: Boolean,
+    usable: Boolean,
+    label: String,
+    onPick: () -> Unit,
+    onReset: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onPick,
+        shape = MaterialTheme.shapes.large,
+        color = scheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(scheme.secondaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    YoinSymbols.Folder,
+                    contentDescription = null,
+                    tint = scheme.onSecondaryContainer,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    L10n.t("下载目录"),
+                    style = MaterialTheme.typography.titleSmallEmphasized,
+                    color = scheme.onSurface,
+                )
+                Text(
+                    if (custom && !usable) {
+                        label + L10n.tf("（权限已失效）", " (permission lost)")
+                    } else {
+                        label
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (custom && !usable) scheme.error else scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            Text(
+                L10n.t("更改"),
+                style = MaterialTheme.typography.labelLarge,
+                color = scheme.primary,
+            )
+            Icon(
+                YoinSymbols.ChevronRight,
+                contentDescription = null,
+                tint = scheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+    Text(
+        when {
+            custom && !usable -> L10n.tf(
+                "该目录的访问权限已失效，请重新选择；新下载暂存到应用内部存储。",
+                "This folder's permission was lost. Pick it again; new downloads use app storage meanwhile.",
+            )
+            custom -> L10n.tf(
+                "新下载保存在此目录的 Lumen 文件夹；已有下载仍保留在原位置。",
+                "New downloads go to a Lumen folder here; existing downloads stay where they were.",
+            )
+            else -> L10n.tf(
+                "默认保存在应用私有目录，卸载应用时随之删除；可改为任意可写目录。",
+                "Saved in app-private storage by default and removed on uninstall; you can pick any writable folder.",
+            )
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = if (custom && !usable) scheme.error else scheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 2.dp),
+    )
+    if (custom) {
+        TextButton(
+            onClick = onReset,
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+        ) {
+            Text(L10n.t("恢复默认目录"), style = MaterialTheme.typography.labelMedium)
+        }
+    }
 }

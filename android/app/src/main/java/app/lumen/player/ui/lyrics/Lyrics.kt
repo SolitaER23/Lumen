@@ -31,5 +31,16 @@ data class Lyrics(
         val content: String,
         val startAt: Long,
         val durationMillis: Long,
-    )
+        /** 逐字/逐音节时间片；为空表示只有行级时间轴 */
+        val words: List<Word> = emptyList(),
+    ) {
+        @Immutable
+        data class Word(
+            val startAt: Long,
+            val endAt: Long,
+            /** 行内字符下标（含头不含尾） */
+            val start: Int,
+            val end: Int,
+        )
+    }
 }

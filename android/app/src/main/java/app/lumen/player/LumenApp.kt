@@ -3,6 +3,7 @@ package app.lumen.player
 import android.app.Application
 import app.lumen.player.data.Appearance
 import app.lumen.player.data.NetworkGate
+import app.lumen.player.downloads.Downloads
 import app.lumen.player.local.LegacyCleanup
 import app.lumen.player.util.L10n
 import kotlinx.coroutines.CoroutineScope
@@ -34,6 +35,8 @@ class LumenApp : Application(), SingletonImageLoader.Factory {
         Appearance.migrate(this)
         // 数据层的明文策略闸门：必须早于任何 SubsonicClient 构造
         NetworkGate.refresh(this)
+        // 下载记录要在任何播放/页面读取之前就绪（离线播放、专辑页「已下载」标记都依赖它）
+        Downloads.init(this)
         // 下线功能的一次性清理（释放 ~148 MB + 旧的听歌画像），幂等
         appScope.launch { runCatching { LegacyCleanup.run(this@LumenApp) } }
     }

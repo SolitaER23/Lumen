@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -42,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.lumen.player.data.Album
 import app.lumen.player.data.Track
 import app.lumen.player.data.absoluteStart
@@ -62,6 +64,10 @@ import com.gpo.yoin.symbols.YoinSymbols
 fun AlbumScreen(
     album: Album,
     tracks: List<Track>,
+    /** 当前账号下已下载（音频完成）的曲目 id：在序号前显示 M3E「已下载」胶囊 */
+    downloadedTrackIds: Set<String> = emptySet(),
+    /** 正在下载/排队中的曲目 id：显示进度胶囊，状态与下载管理实时同步 */
+    downloadingTrackIds: Set<String> = emptySet(),
     coverUrl: String,
     currentTrackId: String?,
     /** 是否处于播放/缓冲中（含刚点播放、还没出声的窗口；由播放器回调驱动，不是页面自己猜的） */
@@ -257,6 +263,10 @@ fun AlbumScreen(
                             Modifier.fillMaxWidth().height(56.dp).padding(horizontal = LumenSizes.s),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            TrackDownloadBadge(
+                                downloaded = track.id in downloadedTrackIds,
+                                downloading = track.id in downloadingTrackIds,
+                            )
                             Text(
                                 "%02d".format(i + 1),
                                 style = MaterialTheme.typography.labelMedium,
@@ -280,6 +290,33 @@ fun AlbumScreen(
                     }
                 }
             }
+        }
+    }
+}
+/**
+ * 曲目序号前的下载状态标记（M3 Expressive）。
+ *
+ * 只用一个 Material Symbols 图标，不加文字：
+ * - 已下载：Download Done 符号，primary 着色；
+ * - 进行中：M3 的小型 CircularProgressIndicator，位置与图标一致。
+ * 未下载的曲目留同宽空白，保证同一张专辑的序号纵向对齐。
+ */
+@Composable
+private fun TrackDownloadBadge(downloaded: Boolean, downloading: Boolean) {
+    val scheme = MaterialTheme.colorScheme
+    Box(Modifier.width(26.dp), contentAlignment = Alignment.Center) {
+        when {
+            downloading -> CircularProgressIndicator(
+                modifier = Modifier.size(14.dp),
+                strokeWidth = 2.dp,
+                color = scheme.primary,
+            )
+            downloaded -> Icon(
+                YoinSymbols.DownloadDone,
+                contentDescription = L10n.t("已下载"),
+                tint = scheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }
