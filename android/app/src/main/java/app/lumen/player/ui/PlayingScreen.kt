@@ -23,7 +23,6 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -87,8 +86,8 @@ fun PlayingScreen(
     albumName: String = "",
     lyrics: List<LyricLine>? = null,
     lyricsLoading: Boolean = false,
-    showLyrics: Boolean = false,
-    onToggleLyrics: () -> Unit = {},
+    /** 点歌词按钮 → 进全屏歌词页 */
+    onOpenLyrics: () -> Unit = {},
     playMode: app.lumen.player.playback.PlayMode = app.lumen.player.playback.PlayMode.LIST,
     onCyclePlayMode: () -> Unit = {},
     coverDirection: Int = 1,
@@ -181,17 +180,16 @@ fun PlayingScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                IconToggleButton(
-                    checked = showLyrics,
-                    onCheckedChange = {
-                        haptics.toggle(it)
-                        onToggleLyrics()
+                IconButton(
+                    onClick = {
+                        haptics.navigate()
+                        onOpenLyrics()
                     },
                     modifier = Modifier.size(48.dp),
                 ) {
                     Icon(
                         YoinSymbols.Lyrics,
-                        contentDescription = L10n.t("歌词"),
+                        contentDescription = L10n.t("全屏歌词"),
                         modifier = Modifier.size(24.dp),
                     )
                 }
@@ -252,17 +250,14 @@ fun PlayingScreen(
                 }
             }
 
-            if (showLyrics) {
-                LyricsArea(
-                    lines = lyrics,
-                    loading = lyricsLoading,
-                    positionProvider = positionMsProvider,
-                    onSeekPlay = onSeekPlay,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                )
-            } else {
-                Spacer(Modifier.weight(1f))
-            }
+            // 内联歌词常驻：按钮现在只负责进全屏（全屏里再点一次回播放页）
+            LyricsArea(
+                lines = lyrics,
+                loading = lyricsLoading,
+                positionProvider = positionMsProvider,
+                onSeekPlay = onSeekPlay,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
         }
     }
 }

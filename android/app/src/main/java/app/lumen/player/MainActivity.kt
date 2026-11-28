@@ -359,6 +359,7 @@ private fun App() {
         11 -> "changelog"
         12 -> "privacy"
         13 -> "terms"
+        14 -> "lyrics"
         else -> "s${k.screen}"
     }
     var lyrics by remember { mutableStateOf<List<LyricLine>?>(null) }
@@ -366,7 +367,6 @@ private fun App() {
     var lyricsLoading by remember { mutableStateOf(false) }
     // 歌词 LRU：最多缓存 40 首，避免来回切歌重复请求
     val lyricsCache = remember { LinkedHashMap<String, List<LyricLine>?>() }
-    var showLyrics by remember { mutableStateOf(true) }
     var scrobbledId by remember { mutableStateOf<String?>(null) }
     var nowPlayingId by remember { mutableStateOf<String?>(null) }
     val navStack = remember { androidx.compose.runtime.mutableStateListOf<NavKey>() }
@@ -1133,13 +1133,32 @@ private fun App() {
                             error = null
                         },
                     )
+                    key.screen == 14 -> app.lumen.player.ui.LyricsFullscreenScreen(
+                        title = current?.title ?: "",
+                        artist = current?.artist ?: "",
+                        lyrics = lyrics,
+                        lyricsLoading = lyricsLoading,
+                        positionProvider = { playback.positionMs },
+                        durationMs = playback.durationMs.takeIf { it > 0 }
+                            ?: ((current?.seconds ?: 0) * 1000L),
+                        playing = playback.playIntent,
+                        onBack = { goBack() },
+                        onToggle = { playback.toggle() },
+                        onPrev = { playback.prev() },
+                        onNext = { playback.next() },
+                        onSeek = { playback.seekTo(it) },
+                        onSeekPlay = { ms ->
+                            playback.seekTo(ms)
+                            // 与播放页一致：缓冲中不要重复 play()，只有确实没在播时才启动
+                            if (!playback.playIntent) playback.toggle()
+                        },
+                    )
                     key.screen == 2 -> PlayingScreen(
                         coverKey = playerCoverKey,
                         albumName = current?.album?.takeIf { it.isNotBlank() } ?: (key.album?.name ?: ""),
                         lyrics = lyrics,
                         lyricsLoading = lyricsLoading,
-                        showLyrics = showLyrics,
-                        onToggleLyrics = { showLyrics = !showLyrics },
+                        onOpenLyrics = { navigate(NavKey(14, openAlbum)) },
                         playMode = playback.playMode,
                         onCyclePlayMode = { playback.cyclePlayMode() },
                         coverDirection = playback.coverDirection,
@@ -1309,6 +1328,9 @@ private fun App() {
                                 // 只覆盖 0/6 与 5 之间，5 ↔ 专辑详情(1) 仍走共享封面转场。
                                 val artistEnter = to.screen == 5 && (from.screen == 0 || from.screen == 6)
                                 val artistExit = from.screen == 5 && (to.screen == 0 || to.screen == 6)
+                                // 全屏歌词：从底部升起、返回时落回，和"展开一层"的语义一致
+                                val lyricsEnter = to.screen == 14
+                                val lyricsExit = from.screen == 14
                                 // 方向由导航动作决定：navigate() 是进入，performBack() 是返回。
                                 // 否则专辑页会错误地从首页入口的位置再"长"出来一次。
                                 val returning = navBack
@@ -1317,7 +1339,19 @@ private fun App() {
                                     .transformOrigin(key, screenWidthPx, screenHeightPx)
                                 val startScale = app.lumen.player.ui.NavOriginStore
                                     .initialScale(key, screenWidthPx)
-                                if (artistEnter) {
+                                if (lyricsEnter) {
+                                    (
+                                        androidx.compose.animation.fadeIn(fadeSpecForPage) +
+                                            androidx.compose.animation.slideInVertically(spatialSpecForOffset) { it }
+                                        ).togetherWith(
+                                        androidx.compose.animation.fadeOut(fastEffectsSpec),
+                                    ).using(null)
+                                } else if (lyricsExit) {
+                                    androidx.compose.animation.fadeIn(fadeSpecForPage).togetherWith(
+                                        androidx.compose.animation.slideOutVertically(spatialSpecForOffset) { it } +
+                                            androidx.compose.animation.fadeOut(fadeSpecForPage),
+                                    ).using(null)
+                                } else if (artistEnter) {
                                     // 进入：艺人页从左侧 -全宽 推到 0，艺人列表/搜索页从 0 推到 +全宽。
                                     // 两页同一条 spatial token，接缝在同一进度重合，不会露出第三层。
                                     (
@@ -1389,7 +1423,7 @@ private fun App() {
                         // 播放页有自己的控制区，不再显示底栏（用动画隐显，避免"啪"地出现）
                         androidx.compose.animation.AnimatedVisibility(
                             // 播放页有自己的控制区，不再叠加迷你条
-                            visible = screen != 2,
+                            visible = screen != 2 && screen != 14,
                             // 迷你条进/退必须与封面的空间动效同长：退得太快会把共享元素的对端提前拆掉；
                             // 透明度走 effects（快），位移走 spatial（慢），两者取最长，封面对端不会先消失。
                             enter = androidx.compose.animation.fadeIn(fadeSpecForPage) +

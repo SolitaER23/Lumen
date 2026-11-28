@@ -16,7 +16,8 @@ Android 上的自托管音乐播放器：**Kotlin + Jetpack Compose**，通过 S
 ## 功能
 
 - **首页**：专辑 / 艺人两个分区；专辑多碟分页
-- **播放页**：歌词（逐行滚动、可点按跳转）、播放模式（列表 / 单曲 / 随机）
+- **播放页**：歌词（逐行滚动、可点按跳转）、播放模式（列表 / 单曲 / 随机）；
+  点歌词按钮进入**全屏歌词**（Apple Music 风格：当前行放大高亮、换行整块平滑上移、上下边缘渐隐，点行跳转）
 - **多账号**：设置里保存多个 Navidrome 账号并切换，密码与令牌使用 Android Keystore 加密
 - **Navidrome Stat**：可选接入，展示播放统计
 - **交互**：封面是贯穿首页卡片 → 专辑页 hero → 播放页的同一个共享元素，返回时原路飞回（对称、无闪跳）；
@@ -67,7 +68,7 @@ Android 上的自托管音乐播放器：**Kotlin + Jetpack Compose**，通过 S
 
 ## 关键附件
 
-当前正式直发版本：**0.92.2 / versionCode 232**
+当前正式直发版本：**0.95.0 / versionCode 235**
 
 - [分发包与校验说明](docs/distribution.md)
 - [用户指南](docs/user-guide.md)
@@ -76,7 +77,7 @@ Android 上的自托管音乐播放器：**Kotlin + Jetpack Compose**，通过 S
 - [兼容性说明](docs/compatibility.md)
 - [Release CI](.github/workflows/release.yml)
 - 官方更新渠道：[GitHub Releases](https://github.com/SolitaER23/Lumen/releases)（应用内「设置 → 关于 → 检查更新」直达）
-- 分发包：`dist/Lumen-0.92.2.apk`、`dist/SHA256SUMS.txt`
+- 分发包：`dist/Lumen-0.95.0.apk`、`dist/SHA256SUMS.txt`
 - 发布后同步元数据：`python scripts/update-release-metadata.py`
 
 ## 构建

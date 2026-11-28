@@ -17,6 +17,7 @@ Lumen 自身以 MIT 许可发布（见根目录 `LICENSE`）。以下组件随�
 | Gson | 2.15.0 | Apache-2.0 | Copyright Google LLC | `Apache-2.0.txt` |
 | Coil（coil-compose / coil-network-okhttp） | 3.6.3 | Apache-2.0 | Copyright Coil Contributors | `Apache-2.0.txt` |
 | Material Color Utilities（vendored Java 源码） | 2026 源码快照 | Apache-2.0 | Copyright 2021-2026 Google LLC | `MCU-Apache-2.0.txt` |
+| AMLV — Apple Music 风格歌词视图（vendored Kotlin 源码，`app/lumen/player/ui/lyrics/`，已按 Compose 1.10 与 Lumen 主题/播放时间轴改写） | utpal-barman/music-lyrics-android（HEAD 快照） | Apache-2.0 | Copyright utpal-barman and contributors | `Apache-2.0.txt` |
 | Yoin Symbols | 0.2.0 | MIT | Copyright (c) p2o51 | `MIT.txt` |
 | Google Sans Flex（字体） | 字体内嵌版本 | OFL-1.1 | Copyright 2015 The Google Sans Flex Authors | `OFL-1.1.txt` |
 
