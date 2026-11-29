@@ -178,40 +178,41 @@ internal fun parseArtistDetail(root: JSONObject): Pair<Artist, List<Album>>? {
 /**
  * UTF-8 字节区间 → 字符下标区间（含头不含尾）。
  *
- * enhanced 响应的 cue 用 byteStart/byteEnd 指向 cueLine.value 的 **UTF-8 字节**偏移，
- * 而 Compose 的 AnnotatedString 要的是字符下标；中文一个字 3 字节，不能直接当字符用。
- * 偏移落不到字符边界（服务端算错）时返回 null，由调用方跳过该片。
+ * 规范（openapi cue.byteStart/byteEnd）与 Navidrome 的实现都是**闭区间**：
+ * Navidrome 里 byteEnd = end - 1（最后一个字节的下标）。所以 byteEnd 经常落在
+ * 多字节字符的中间（中文一字 3 字节），不能按"exclusive 边界"去取起始字符，
+ * 否则每个词都会少一个字；单字 CJK 词更会直接对不上而整片丢弃。
  */
 internal fun utf8CharSpan(value: String, byteStart: Int, byteEnd: Int): Pair<Int, Int>? {
-    if (byteStart < 0 || byteEnd <= byteStart) return null
+    if (byteStart < 0 || byteEnd < byteStart) return null
     val bytes = value.toByteArray(Charsets.UTF_8)
-    if (byteEnd > bytes.size) return null
+    if (byteEnd >= bytes.size) return null
 
-    fun charIndexAt(byteOffset: Int): Int? {
-        if (byteOffset == bytes.size) return value.length
-        var bi = 0
-        var ci = 0
-        while (bi < bytes.size) {
-            if (bi == byteOffset) return ci
-            val b = bytes[bi].toInt() and 0xFF
-            val len = when {
-                b < 0x80 -> 1
-                b and 0xE0 == 0xC0 -> 2
-                b and 0xF0 == 0xE0 -> 3
-                b and 0xF8 == 0xF0 -> 4
-                else -> return null
-            }
-            if (bi + len > bytes.size) return null
-            bi += len
-            ci++
+    var bi = 0
+    var ci = 0
+    var startChar = -1
+    var endChar = -1
+    while (bi < bytes.size) {
+        val b = bytes[bi].toInt() and 0xFF
+        val len = when {
+            b < 0x80 -> 1
+            b and 0xE0 == 0xC0 -> 2
+            b and 0xF0 == 0xE0 -> 3
+            b and 0xF8 == 0xF0 -> 4
+            else -> return null
         }
-        return null
+        if (bi + len > bytes.size) return null
+        val lastByteOfChar = bi + len - 1
+        if (startChar < 0 && byteStart in bi..lastByteOfChar) startChar = ci
+        if (byteEnd in bi..lastByteOfChar) {
+            endChar = ci + 1
+            break
+        }
+        bi += len
+        ci++
     }
-
-    val start = charIndexAt(byteStart) ?: return null
-    val end = charIndexAt(byteEnd) ?: return null
-    if (end <= start) return null
-    return start to end
+    if (startChar < 0 || endChar <= startChar) return null
+    return startChar to endChar
 }
 
 /**
@@ -248,19 +249,40 @@ internal fun parseStructuredLyrics(root: JSONObject): List<LyricLine>? {
     val cueArr = structured.optJSONArray("cueLine")
     val out = ArrayList<LyricLine>(lineArr?.length() ?: 0)
 
+    // 多声部（对唱 / 和声）：agents 里 role=main 是主唱层，cueLine / cue 的 agentId 指向它。
+    // 只渲染主唱层，否则同一行会出现两次、或和声的字插进主唱行里。
+    val agents = structured.optJSONArray("agents")
+    val mainAgentId = agents?.let { arr ->
+        (0 until arr.length())
+            .mapNotNull { arr.optJSONObject(it) }
+            .firstOrNull { it.optString("role") == "main" }
+            ?.optString("id")
+    }?.takeIf { it.isNotBlank() }
+
     if (cueArr != null && cueArr.length() > 0) {
+        val seenIndexes = HashSet<Int>()
         for (i in 0 until cueArr.length()) {
             val cueLine = cueArr.optJSONObject(i) ?: continue
+            val lineAgent = cueLine.optString("agentId")
+            if (mainAgentId != null && lineAgent.isNotBlank() && lineAgent != mainAgentId) continue
             val text = cueLine.optString("value")
             if (text.isBlank()) continue
             val index = cueLine.optInt("index", i)
+            // 同一行可能有多个 agent 的 cueLine：主唱层只取第一条
+            if (!seenIndexes.add(index)) continue
             val parent = lineArr?.optJSONObject(index)
             val rawStart = if (cueLine.has("start")) {
                 cueLine.optLong("start", 0L)
             } else {
                 parent?.optLong("start", 0L) ?: 0L
             }
-            out.add(LyricLine(displayTime(rawStart), text, parseCues(cueLine.optJSONArray("cue"), text, ::displayTime)))
+            out.add(
+                LyricLine(
+                    displayTime(rawStart),
+                    text,
+                    parseCues(cueLine.optJSONArray("cue"), text, ::displayTime, mainAgentId),
+                ),
+            )
         }
     } else if (lineArr != null) {
         for (i in 0 until lineArr.length()) {
@@ -275,12 +297,19 @@ internal fun parseStructuredLyrics(root: JSONObject): List<LyricLine>? {
     return fillWordEnds(out)
 }
 
-/** cueLine.cue → 逐字时间片；byte 偏移换成字符偏移，换不出来（越界/不在字符边界）就跳过。 */
-private fun parseCues(cues: JSONArray?, text: String, displayTime: (Long) -> Long): List<LyricWord> {
+/** cueLine.cue → 逐字时间片；byte 偏移（闭区间）换成字符偏移，换不出来就跳过。 */
+private fun parseCues(
+    cues: JSONArray?,
+    text: String,
+    displayTime: (Long) -> Long,
+    mainAgentId: String?,
+): List<LyricWord> {
     if (cues == null || cues.length() == 0) return emptyList()
     val out = ArrayList<LyricWord>(cues.length())
     for (i in 0 until cues.length()) {
         val c = cues.optJSONObject(i) ?: continue
+        val cueAgent = c.optString("agentId")
+        if (mainAgentId != null && cueAgent.isNotBlank() && cueAgent != mainAgentId) continue
         val span = utf8CharSpan(text, c.optInt("byteStart", -1), c.optInt("byteEnd", -1)) ?: continue
         val start = displayTime(c.optLong("start", 0L))
         val end = if (c.has("end")) displayTime(c.optLong("end", start)) else start

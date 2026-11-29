@@ -11,11 +11,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
@@ -101,9 +106,9 @@ fun rememberBackdropMotion(active: Boolean = true): BackdropMotion {
  * 文字对比度仍由 surface 保证，光斑只做"氛围"。
  *
  * 性能：这是一层**每一帧都在动**的全屏绘制，所以
- * - 用 [drawWithCache] 而不是 Canvas：尺寸/配色不变时，渐变与单位空间径向 Brush 只建一次；
- * - 两团光的中心/半径逐帧变化，用「单位空间 Brush + canvas 变换」表达，
- *   与原来的 `Brush.radialGradient(center=…, radius=…)` 视觉一致，但每帧零分配；
+ * - 用 [drawWithCache] 而不是 Canvas：尺寸/配色不变时，渐变与光团上色只建一次；
+ * - 两团光用「一张共享的白色径向遮罩 + ColorFilter.tint」绘制：遮罩只烘焙一次，
+ *   逐帧只改绘制矩形与 tint，避开了逐帧重算径向渐变（Pixel 10a 上实测掉到 ~95fps）；
  * - 相位只在绘制阶段读取（onDrawBehind 里），不会引起任何重组。
  */
 @Composable
@@ -126,17 +131,12 @@ fun ExpressiveBackdrop(
                     0.62f to Color.Transparent,
                     1f to Color.Transparent,
                 )
-                // 单位空间（半径 = 1、圆心 = 原点）的径向渐变；绘制时再按目标半径缩放画布
-                val unitTint = Brush.radialGradient(
-                    colors = listOf(tint.copy(alpha = 0.10f), tint.copy(alpha = 0f)),
-                    center = Offset.Zero,
-                    radius = 1f,
-                )
-                val unitTint2 = Brush.radialGradient(
-                    colors = listOf(tint2.copy(alpha = 0.07f), tint2.copy(alpha = 0f)),
-                    center = Offset.Zero,
-                    radius = 1f,
-                )
+                // 光团只烘焙一次「白色 → 透明」的遮罩，绘制时用 ColorFilter 上色：
+                // 径向渐变每帧重算在 120Hz 下是实打实的成本（实测掉 ~15fps），
+                // 而每个主题档位都新建一张位图会在切歌配色过渡时制造几十 MB 分配。
+                // 一张共享遮罩 + 逐帧 tint，绘制成本接近一次纯色圆，且零位图分配。
+                val blobTint = ColorFilter.tint(tint.copy(alpha = 0.10f))
+                val blobTint2 = ColorFilter.tint(tint2.copy(alpha = 0.07f))
                 onDrawBehind {
                     val w = size.width
                     val h = size.height
@@ -147,29 +147,58 @@ fun ExpressiveBackdrop(
                     val drift = motion.drift.value
                     val breathe = motion.breathe.value
 
-                    fun blob(cx: Float, cy: Float, radius: Float, brush: Brush) {
+                    fun blob(cx: Float, cy: Float, radius: Float, tintFilter: ColorFilter) {
                         if (radius <= 0f) return
-                        withTransform({
-                            translate(cx, cy)
-                            scale(radius, radius, pivot = Offset.Zero)
-                        }) {
-                            drawCircle(brush = brush, radius = 1f, center = Offset.Zero)
-                        }
+                        val side = (radius * 2f).roundToInt()
+                        if (side <= 0) return
+                        drawImage(
+                            image = BlobMask,
+                            srcOffset = IntOffset.Zero,
+                            srcSize = IntSize(BlobMask.width, BlobMask.height),
+                            dstOffset = IntOffset((cx - radius).roundToInt(), (cy - radius).roundToInt()),
+                            dstSize = IntSize(side, side),
+                            colorFilter = tintFilter,
+                            filterQuality = FilterQuality.Low,
+                        )
                     }
 
                     blob(
-                        cx = w * (0.16f + 0.06f * cos(drift).toFloat()),
-                        cy = h * (0.10f + 0.03f * sin(drift).toFloat()),
+                        cx = w * (0.16f + 0.06f * cos(drift)),
+                        cy = h * (0.10f + 0.03f * sin(drift)),
                         radius = w * 1.15f * breathe,
-                        brush = unitTint,
+                        tintFilter = blobTint,
                     )
                     blob(
-                        cx = w * (0.92f + 0.05f * sin(drift * 0.8f).toFloat()),
-                        cy = h * (0.86f + 0.04f * cos(drift * 0.7f).toFloat()),
+                        cx = w * (0.92f + 0.05f * sin(drift * 0.8f)),
+                        cy = h * (0.86f + 0.04f * cos(drift * 0.7f)),
                         radius = w * 1.05f * (1.6f - breathe * 0.6f),
-                        brush = unitTint2,
+                        tintFilter = blobTint2,
                     )
                 }
             },
     )
+}
+
+/**
+ * 光团遮罩：白色不透明圆心 → 透明边缘，全局只建一次（512²，约 1 MB）。
+ *
+ * 每个光团绘制时用 [ColorFilter.tint] 上色，因此换配色不需要重新烘焙位图。
+ */
+private val BlobMask: ImageBitmap by lazy { createBlobMask(512) }
+
+private fun createBlobMask(size: Int): ImageBitmap {
+    val bitmap = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bitmap)
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    val radius = size / 2f
+    paint.shader = android.graphics.RadialGradient(
+        radius,
+        radius,
+        radius,
+        android.graphics.Color.WHITE,
+        android.graphics.Color.TRANSPARENT,
+        android.graphics.Shader.TileMode.CLAMP,
+    )
+    canvas.drawCircle(radius, radius, radius, paint)
+    return bitmap.asImageBitmap()
 }

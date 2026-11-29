@@ -23,8 +23,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -34,8 +34,13 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -43,9 +48,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
@@ -54,7 +57,9 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 
@@ -311,34 +316,9 @@ private fun LyricsViewLine(
         }
     }
 
-    // 逐字：当前唱到第几片。derivedStateOf 只在行号真的变化时触发重组，
-    // 播放位置每 250ms 变一次不会重排这一行。
-    val wordIndexState = remember(content, words) {
-        derivedStateOf {
-            var index = -1
-            for (i in words.indices) {
-                if (words[i].startAt <= positionProvider()) index = i else break
-            }
-            index
-        }
-    }
+    // 逐字：只有当前行才扫光；只要这一行带时间片就用按词排版（非激活行也用它，保证高度一致）
     val wordMode = isActive && words.isNotEmpty()
-    val activeWord = if (wordMode) wordIndexState.value else -1
-    val styledText = if (wordMode) {
-        remember(content, words, activeWord) {
-            buildAnnotatedString {
-                append(content)
-                // 唱过的字用高亮色，没唱到的压暗：与未激活行同一视觉层级
-                val unsung = inactiveColor.copy(alpha = 0.45f)
-                words.forEachIndexed { i, w ->
-                    if (w.start >= w.end || w.end > content.length) return@forEachIndexed
-                    addStyle(SpanStyle(color = if (i <= activeWord) activeColor else unsung), w.start, w.end)
-                }
-            }
-        }
-    } else {
-        null
-    }
+    val wordRender = words.isNotEmpty() && wordsCoverContent(content, words)
 
     val interactionSource = remember { MutableInteractionSource() }
     val indication = ripple(color = contentColor)
@@ -381,18 +361,314 @@ private fun LyricsViewLine(
                 bottom = 14.dp,
             ),
     ) {
-        Text(
-            text = styledText ?: AnnotatedString(content),
-            color = if (wordMode) inactiveColor else contentColor,
+        Box(
             modifier = Modifier.graphicsLayer {
                 transformOrigin = TransformOrigin(0f, 1f)
                 scaleX = scale
                 scaleY = scale
                 this.alpha = alpha
             },
+        ) {
+            if (wordRender) {
+                // 逐字片正好拼成整行：按词排版，做"浪"（逐片抬起 + 连续填色）。
+                // 非激活行也用同一套排版，避免切行时 FlowRow/Text 换行点不同导致高度跳一下。
+                WordSweepLine(
+                    content = content,
+                    words = words,
+                    active = isActive,
+                    positionProvider = positionProvider,
+                    activeColor = activeColor,
+                    inactiveColor = inactiveColor,
+                    fontSize = fontSize,
+                    fontWeight = fontWeight,
+                    lineHeight = lineHeight,
+                )
+            } else if (wordMode) {
+                // 有 cue 但覆盖不完整（中间有空隙）：退回整行扫光，避免丢字
+                WordSweepText(
+                    content = content,
+                    words = words,
+                    active = isActive,
+                    positionProvider = positionProvider,
+                    activeColor = activeColor,
+                    inactiveColor = inactiveColor,
+                    fontSize = fontSize,
+                    fontWeight = fontWeight,
+                    lineHeight = lineHeight,
+                )
+            } else {
+                Text(
+                    text = content,
+                    color = contentColor,
+                    fontSize = fontSize,
+                    fontWeight = fontWeight,
+                    lineHeight = lineHeight,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 逐字扫光：整行铺一层暗色，上面再叠一层高亮色，按"已唱到第几个字"裁剪。
+ *
+ * 为什么要插值：播放位置每 250ms 才更新一次，直接用会看到一格一格地跳。
+ * 这里在每个位置 tick 之后逐帧外推（最多 400ms，暂停就不再外推），
+ * 扫光因此是逐帧连续的移动（设备 120Hz 时即 120fps），而不是按词跳变。
+ * 裁剪只发生在绘制阶段（读 sweep 这个 State），不会触发文本重排。
+ */
+@Composable
+private fun WordSweepText(
+    content: String,
+    words: List<Lyrics.Line.Word>,
+    active: Boolean,
+    positionProvider: () -> Long,
+    activeColor: Color,
+    inactiveColor: Color,
+    fontSize: TextUnit,
+    fontWeight: FontWeight,
+    lineHeight: TextUnit,
+) {
+    var layout by remember(content) { mutableStateOf<TextLayoutResult?>(null) }
+    var sweep by remember(content, words) { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(content, words, active) {
+        if (!active) {
+            sweep = 0f
+            return@LaunchedEffect
+        }
+        snapshotFlow { positionProvider() }.collectLatest { pos ->
+            var startNs = 0L
+            while (isActive) {
+                var done = false
+                withFrameNanos { now ->
+                    if (startNs == 0L) startNs = now
+                    val elapsedMs = (now - startNs) / 1_000_000f
+                    if (elapsedMs > PAUSE_HORIZON_MS) {
+                        // 位置很久没更新：按暂停处理，停在准确位置
+                        done = true
+                        sweep = sweepCharAt(words, pos)
+                    } else {
+                        sweep = sweepCharAt(words, (pos + elapsedMs).toLong())
+                    }
+                }
+                if (done) break
+            }
+        }
+    }
+
+    val unsung = if (active) inactiveColor.copy(alpha = 0.45f) else inactiveColor
+    Box {
+        Text(
+            text = content,
+            color = unsung,
+            modifier = Modifier.fillMaxWidth(),
+            fontSize = fontSize,
+            fontWeight = fontWeight,
+            lineHeight = lineHeight,
+            onTextLayout = { layout = it },
+        )
+        Text(
+            text = content,
+            color = activeColor,
+            modifier = Modifier
+                .fillMaxWidth()
+                .drawWithContent {
+                    val l = layout ?: return@drawWithContent
+                    clipPath(sweepClipPath(l, sweep, content.length)) {
+                        this@drawWithContent.drawContent()
+                    }
+                },
             fontSize = fontSize,
             fontWeight = fontWeight,
             lineHeight = lineHeight,
         )
     }
+}
+
+/**
+ * 逐字"浪"：**按词排版**（FlowRow），正在唱的那一片抬起并轻微放大，
+ * 前后按高斯衰减，于是随着扫光移动，文字上像有一道浪经过；
+ * 同时每个词内部按已唱比例裁剪高亮层 —— 填色是连续的，不是按词跳变。
+ *
+ * 排版只在行/词变化时发生；每帧只改绘制（clip / translationY），文本不重排。
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun WordSweepLine(
+    content: String,
+    words: List<Lyrics.Line.Word>,
+    active: Boolean,
+    positionProvider: () -> Long,
+    activeColor: Color,
+    inactiveColor: Color,
+    fontSize: TextUnit,
+    fontWeight: FontWeight,
+    lineHeight: TextUnit,
+) {
+    var beat by remember(content, words) { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(content, words, active) {
+        if (!active) {
+            beat = 0f
+            return@LaunchedEffect
+        }
+        snapshotFlow { positionProvider() }.collectLatest { pos ->
+            var startNs = 0L
+            while (isActive) {
+                var done = false
+                withFrameNanos { now ->
+                    if (startNs == 0L) startNs = now
+                    val elapsedMs = (now - startNs) / 1_000_000f
+                    if (elapsedMs > PAUSE_HORIZON_MS) {
+                        // 位置很久没更新：按暂停处理，停在准确位置
+                        done = true
+                        beat = wordBeatAt(words, pos)
+                    } else {
+                        beat = wordBeatAt(words, (pos + elapsedMs).toLong())
+                    }
+                }
+                if (done) break
+            }
+        }
+    }
+
+    val unsung = if (active) inactiveColor.copy(alpha = 0.45f) else inactiveColor
+    androidx.compose.foundation.layout.FlowRow(modifier = Modifier.fillMaxWidth()) {
+        words.forEachIndexed { index, word ->
+            WordSpan(
+                text = content.substring(word.start, word.end),
+                index = index,
+                beatProvider = { beat },
+                wave = active,
+                activeColor = activeColor,
+                unsungColor = unsung,
+                fontSize = fontSize,
+                fontWeight = fontWeight,
+                lineHeight = lineHeight,
+            )
+        }
+    }
+}
+
+/** 一个词片：暗色底 + 高亮层按 fill 裁剪；浪的抬升/放大只改 graphicsLayer。 */
+@Composable
+private fun WordSpan(
+    text: String,
+    index: Int,
+    beatProvider: () -> Float,
+    wave: Boolean,
+    activeColor: Color,
+    unsungColor: Color,
+    fontSize: TextUnit,
+    fontWeight: FontWeight,
+    lineHeight: TextUnit,
+) {
+    Box(
+        modifier = Modifier.graphicsLayer {
+            if (wave) {
+                // 高斯波峰跟着演唱位置走：正在唱的片最高，前后迅速衰减
+                val d = index - beatProvider()
+                val crest = kotlin.math.exp(-(d * d) / 1.3f).toFloat()
+                translationY = -crest * WAVE_LIFT.toPx()
+                val s = 1f + 0.06f * crest
+                scaleX = s
+                scaleY = s
+            }
+        },
+    ) {
+        Text(
+            text = text,
+            color = unsungColor,
+            fontSize = fontSize,
+            fontWeight = fontWeight,
+            lineHeight = lineHeight,
+        )
+        Text(
+            text = text,
+            color = activeColor,
+            fontSize = fontSize,
+            fontWeight = fontWeight,
+            lineHeight = lineHeight,
+            modifier = Modifier.drawWithContent {
+                val fill = (beatProvider() - index).coerceIn(0f, 1f)
+                if (fill >= 1f) {
+                    this@drawWithContent.drawContent()
+                } else if (fill > 0f) {
+                    clipRect(right = size.width * fill) { this@drawWithContent.drawContent() }
+                }
+            },
+        )
+    }
+}
+
+private val WAVE_LIFT = 9.dp
+
+/** 逐字片是否正好拼回整行（中间有空隙时不能按词渲染，否则会丢字）。 */
+private fun wordsCoverContent(content: String, words: List<Lyrics.Line.Word>): Boolean {
+    var last = 0
+    for (w in words) {
+        if (w.start != last || w.end > content.length || w.end <= w.start) return false
+        last = w.end
+    }
+    return last == content.length
+}
+
+/** 当前位置"唱到第几个词"（带小数，便于连续填色与浪的插值）。 */
+private fun wordBeatAt(words: List<Lyrics.Line.Word>, positionMs: Long): Float {
+    if (words.isEmpty()) return 0f
+    for (i in words.indices) {
+        val w = words[i]
+        if (positionMs < w.startAt) return i.toFloat()
+        if (positionMs < w.endAt) {
+            val span = (w.endAt - w.startAt).coerceAtLeast(1L)
+            return i + ((positionMs - w.startAt).toFloat() / span).coerceIn(0f, 1f)
+        }
+    }
+    return words.size.toFloat()
+}
+
+private const val PAUSE_HORIZON_MS = 400f
+
+/** 当前位置"唱到第几个字符"（带小数，便于扫光连续）。 */
+private fun sweepCharAt(words: List<Lyrics.Line.Word>, positionMs: Long): Float {
+    if (words.isEmpty()) return 0f
+    if (positionMs <= words.first().startAt) return 0f
+    for (i in words.indices) {
+        val w = words[i]
+        if (positionMs < w.startAt) return w.start.toFloat()
+        if (positionMs < w.endAt) {
+            val span = (w.endAt - w.startAt).coerceAtLeast(1L)
+            val f = ((positionMs - w.startAt).toFloat() / span).coerceIn(0f, 1f)
+            return w.start + (w.end - w.start) * f
+        }
+    }
+    return words.last().end.toFloat()
+}
+
+/** 已唱部分的裁剪路径：整行之前按整行宽，当前行按字符 x，后面的行不画。 */
+private fun sweepClipPath(layout: TextLayoutResult, sweep: Float, textLength: Int): Path {
+    val path = Path()
+    if (sweep <= 0f || textLength <= 0) return path
+    val width = layout.size.width.toFloat()
+    if (sweep >= textLength) {
+        for (line in 0 until layout.lineCount) {
+            path.addRect(Rect(0f, layout.getLineTop(line), width, layout.getLineBottom(line)))
+        }
+        return path
+    }
+    val offset = sweep.toInt().coerceIn(0, textLength - 1)
+    val currentLine = layout.getLineForOffset(offset)
+    val currentX = layout.getHorizontalPosition(offset, usePrimaryDirection = true)
+    for (line in 0 until layout.lineCount) {
+        val right = when {
+            line < currentLine -> width
+            line == currentLine -> currentX
+            else -> 0f
+        }
+        if (right > 0f) {
+            path.addRect(Rect(0f, layout.getLineTop(line), right, layout.getLineBottom(line)))
+        }
+    }
+    return path
 }

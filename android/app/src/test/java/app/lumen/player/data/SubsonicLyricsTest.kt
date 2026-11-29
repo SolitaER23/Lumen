@@ -15,18 +15,54 @@ import org.junit.Test
 class SubsonicLyricsTest {
 
     @Test
-    fun `utf8 byte span maps to char span for CJK`() {
-        // "风把旧唱片吹响" 每字 3 字节；前两个字 = 0..6
-        assertEquals(0 to 2, utf8CharSpan("风把旧唱片吹响", 0, 6))
-        assertEquals(2 to 4, utf8CharSpan("风把旧唱片吹响", 6, 12))
-        assertEquals(6 to 7, utf8CharSpan("风把旧唱片吹响", 18, 21))
+    fun `utf8 byte span uses inclusive byteEnd`() {
+        // "风把旧唱片吹响"：每字 3 字节，byteEnd 是最后一个字节的下标（闭区间）
+        assertEquals(0 to 2, utf8CharSpan("风把旧唱片吹响", 0, 5))
+        assertEquals(1 to 4, utf8CharSpan("风把旧唱片吹响", 3, 11))
+        // 单字词：byteEnd 落在字内部（2 是"风"的最后一个字节）
+        assertEquals(0 to 1, utf8CharSpan("风把旧唱片吹响", 0, 2))
+        // 末尾字
+        assertEquals(6 to 7, utf8CharSpan("风把旧唱片吹响", 18, 20))
     }
 
     @Test
-    fun `utf8 byte span rejects out of range and mid char offsets`() {
+    fun `utf8 byte span rejects out of range`() {
         assertNull(utf8CharSpan("歌词", 0, 99))
-        assertNull(utf8CharSpan("歌词", 1, 3))   // 落在第一个字的中间
-        assertNull(utf8CharSpan("歌词", 3, 3))   // 空片
+        assertNull(utf8CharSpan("歌词", 3, 2))   // start > end
+        assertNull(utf8CharSpan("", 0, 0))       // 空串
+    }
+
+    @Test
+    fun `enhanced LRC single char cues keep every word`() {
+        // 取一首真实 ELRC 的一行："风 已飘过"
+        val text = "风 已飘过"
+        val root = JSONObject(
+            """
+            {
+              "lyricsList": {
+                "structuredLyrics": [
+                  { "lang": "zh", "synced": true, "kind": "main",
+                    "line": [ { "start": 28310, "value": "风 已飘过" } ],
+                    "cueLine": [ {
+                      "index": 0, "start": 28310, "value": "风 已飘过",
+                      "cue": [
+                        { "start": 28310, "byteStart": 0,  "byteEnd": 3  },
+                        { "start": 29560, "byteStart": 4,  "byteEnd": 6  },
+                        { "start": 29760, "byteStart": 7,  "byteEnd": 9  },
+                        { "start": 29960, "byteStart": 10, "byteEnd": 12 }
+                      ]
+                    } ]
+                  }
+                ]
+              }
+            }
+            """.trimIndent(),
+        )
+        val words = parseStructuredLyrics(root)!![0].words
+        assertEquals(4, words.size)
+        assertEquals(listOf("风 ", "已", "飘", "过"), words.map { text.substring(it.start, it.end) })
+        assertEquals(28310L, words[0].startMs)
+        assertEquals(29560L, words[1].startMs)
     }
 
     @Test
@@ -43,9 +79,9 @@ class SubsonicLyricsTest {
                     "cueLine": [ {
                       "index": 0, "start": 1000, "end": 4000, "value": "风把旧唱片吹响",
                       "cue": [
-                        { "start": 1000, "end": 1900, "byteStart": 0,  "byteEnd": 6  },
-                        { "start": 1900, "end": 2800, "byteStart": 6,  "byteEnd": 12 },
-                        { "start": 2800, "end": 4000, "byteStart": 12, "byteEnd": 21 }
+                        { "start": 1000, "end": 1900, "byteStart": 0,  "byteEnd": 5  },
+                        { "start": 1900, "end": 2800, "byteStart": 6,  "byteEnd": 11 },
+                        { "start": 2800, "end": 4000, "byteStart": 12, "byteEnd": 20 }
                       ]
                     } ]
                   }
@@ -116,8 +152,8 @@ class SubsonicLyricsTest {
                     "cueLine": [ {
                       "index": 0, "value": "一二",
                       "cue": [
-                        { "start": 1000, "byteStart": 0, "byteEnd": 3 },
-                        { "start": 2000, "byteStart": 3, "byteEnd": 6 }
+                        { "start": 1000, "byteStart": 0, "byteEnd": 2 },
+                        { "start": 2000, "byteStart": 3, "byteEnd": 5 }
                       ]
                     } ]
                   }

@@ -4,10 +4,10 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 版本 | `0.96.0` / `versionCode 236` |
-| APK | `Lumen-0.96.0.apk` |
-| 文件大小 | `3,294,083` 字节（约 3.1 MiB） |
-| SHA-256 | `D5B6F4F5A753602835714E20D201280F4885B09FF76DBABC0CCAE8B51CB78A52` |
+| 版本 | `0.97.0` / `versionCode 237` |
+| APK | `Lumen-0.97.0.apk` |
+| 文件大小 | `3,295,351` 字节（约 3.1 MiB） |
+| SHA-256 | `61F880A6503DE2B262C15EDB8CE7EBDB4691E32F0EF6CC1FB98E2D5573F17091` |
 | 签名证书 DN | `CN=Lumen, OU=Release, O=Lumen, L=Shanghai, ST=Shanghai, C=CN` |
 | 证书 SHA-256 | `c1b188500af0f966cfebec1c58de8908c8cccc4b3b6a65250fab02d43bd60a37` |
 | 最低系统 | Android 8.0（API 26） |
@@ -19,6 +19,23 @@
 
 > 0.51.0 将编译 / 目标 SDK 升到 Android 17（API 37），并全量升级依赖；相比 0.50.5（11.7 MB），
 > 包体增大到约 13.1 MiB。签名证书未变，可从 0.50.x 直接覆盖安装并保留本机数据。
+
+### 0.97.0 验证（2026-11-29）
+
+本版是 120Hz 高刷与逐字歌词收口，验证重点是「覆盖升级不丢数据、动画真的跑在 120fps」：
+
+| 项 | 结果 | 关键记录 |
+| --- | --- | --- |
+| `assembleRelease`（正式 keystore + R8 + lint vital） | ✅ 通过 | 49 s，产物 3,295,351 字节 |
+| `apksigner verify` | ✅ 证书与上表一致 | DN 与 SHA-256 均未变 |
+| `aapt2 dump badging` | ✅ | `versionName 0.97.0` / `versionCode 237` / `targetSdk 37` / `arm64-v8a` |
+| 覆盖安装 0.96.0(236) → 0.97.0(237) | ✅ 同签名升级 | `firstInstallTime` 保留（2026-11-26 18:56），85 张曲库、账号与播放进度未丢 |
+| 120Hz（Pixel 10a） | ✅ | `mActiveModeId=2`、`appRequest=120Hz`；5 秒计数：首页 618 帧、播放页 612 帧、全屏歌词 614 帧（≈120fps，jank 0–0.2%） |
+| 冷启动 / 崩溃 | ✅ | 启动进入首页，`logcat`/dropbox 无崩溃或 ANR |
+| 应用内「更新日志」 | ✅ | APK 内 `assets/CHANGELOG.md` 顶部为 `[0.97.0]` |
+
+> 测 120fps 时请先关闭侧栏镜像/录屏：镜像会占用编码器与 GPU，实测同一页面会从 120fps 降到 ~98fps，
+> 这是采集侧开销，不是应用行为。
 
 ### 0.76.0 验证（2026-11-25）
 
@@ -47,12 +64,12 @@
 校验示例：
 
 ```bash
-sha256sum Lumen-0.96.0.apk
-# 应输出 D5B6F4F5A753602835714E20D201280F4885B09FF76DBABC0CCAE8B51CB78A52
+sha256sum Lumen-0.97.0.apk
+# 应输出 61F880A6503DE2B262C15EDB8CE7EBDB4691E32F0EF6CC1FB98E2D5573F17091
 ```
 
 ```bash
-apksigner verify --print-certs Lumen-0.96.0.apk
+apksigner verify --print-certs Lumen-0.97.0.apk
 # 证书 SHA-256 应为 c1b188500af0f966cfebec1c58de8908c8cccc4b3b6a65250fab02d43bd60a37
 ```
 
@@ -145,7 +162,7 @@ apksigner verify --print-certs Lumen-0.96.0.apk
 
 - `android/lumen-release.jks`
 - `android/keystore.properties`（已被 `.gitignore` 排除）
-- 离线备份：`target/keystore-backup/`（含说明，同样被忽略）
+- 离线备份：`~/.lumen/keystore-backup/`（含说明，同样不进仓库）
 
 CI 手动 release 使用以下 secrets：
 

@@ -23,6 +23,9 @@ Android 上的自托管音乐播放器：**Kotlin + Jetpack Compose**，通过 S
 - **Navidrome Stat**：可选接入，展示播放统计
 - **交互**：封面是贯穿首页卡片 → 专辑页 hero → 播放页的同一个共享元素，返回时原路飞回（对称、无闪跳）；
   全应用只有一层背景，页面不再各自绘制底色；从入口展开、切歌淡入淡出、首页二次返回确认
+- **120Hz**：Android 15+ 上通过 `View.setRequestedFrameRate` 向系统投 120 票，
+  页面转场、共享封面、滚动、全屏歌词与背景动效按 120fps 渲染（受系统「流畅画面」开关约束，
+  旧系统自动回退 `preferredRefreshRate`）
 - **缓存**：在线播放的流缓存、封面缓存与歌词缓存，可在设置里分别清理
 
 ## 已移除的端侧模型功能
@@ -69,7 +72,7 @@ Android 上的自托管音乐播放器：**Kotlin + Jetpack Compose**，通过 S
 
 ## 关键附件
 
-当前正式直发版本：**0.96.0 / versionCode 236**
+当前正式直发版本：**0.97.0 / versionCode 237**
 
 - [分发包与校验说明](docs/distribution.md)
 - [用户指南](docs/user-guide.md)
@@ -78,7 +81,7 @@ Android 上的自托管音乐播放器：**Kotlin + Jetpack Compose**，通过 S
 - [兼容性说明](docs/compatibility.md)
 - [Release CI](.github/workflows/release.yml)
 - 官方更新渠道：[GitHub Releases](https://github.com/SolitaER23/Lumen/releases)（应用内「设置 → 关于 → 检查更新」直达）
-- 分发包：`dist/Lumen-0.96.0.apk`、`dist/SHA256SUMS.txt`
+- 分发包：`dist/Lumen-0.97.0.apk`、`dist/SHA256SUMS.txt`
 - 发布后同步元数据：`python scripts/update-release-metadata.py`
 
 ## 构建

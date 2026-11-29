@@ -2,7 +2,7 @@
 
 ## 1. 应用回滚
 
-正式包按版本保留在 `dist/`（该目录不入库，只在发布机上保留），安装旧版即可回退：
+`dist/` 保留最近两个正式包（该目录不入库，只在发布机上保留）；更早版本以 GitHub Releases 为准。安装旧版即可回退：
 
 ```powershell
 adb -s <serial> install -r dist\Lumen-<旧版本>.apk

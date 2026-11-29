@@ -83,6 +83,7 @@ fun LyricsFullscreenScreen(
                 .padding(horizontal = LumenSizes.xs, vertical = LumenSizes.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // 全屏歌词是"从播放页展开的一层"：用向下箭头表示收起，而不是返回箭头
             IconButton(
                 onClick = {
                     haptics.tap()
@@ -91,8 +92,8 @@ fun LyricsFullscreenScreen(
                 modifier = Modifier.size(48.dp),
             ) {
                 Icon(
-                    YoinSymbols.Back,
-                    contentDescription = L10n.t("返回"),
+                    YoinSymbols.ChevronDown,
+                    contentDescription = L10n.t("收起"),
                     tint = scheme.onSurface,
                 )
             }
@@ -117,20 +118,6 @@ fun LyricsFullscreenScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-            }
-            IconButton(
-                onClick = {
-                    haptics.toggle(false)
-                    onBack()
-                },
-                modifier = Modifier.size(48.dp),
-            ) {
-                Icon(
-                    YoinSymbols.Lyrics,
-                    contentDescription = L10n.t("收起歌词"),
-                    tint = scheme.primary,
-                    modifier = Modifier.size(24.dp),
-                )
             }
         }
 

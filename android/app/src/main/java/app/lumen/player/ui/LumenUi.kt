@@ -1,12 +1,14 @@
 package app.lumen.player.ui
 
 import app.lumen.player.util.L10n
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -168,6 +170,9 @@ fun LumenSegmentedTabs(
  * - 圆角来自 M3 形状刻度（不写临时圆角）；
  * - 占位底色用 `surfaceContainerHighest`，弱网/冷启动不会闪白；
  * - `sharedKey` 让同一张封面在首页卡片 → 专辑页 hero → 播放页之间连续 morph。
+ * - `animateChanges`：同一个控件里换封面（切歌 / 跨专辑）时做方向感转场——
+ *   旧封面轻微放大淡出，新封面从切歌方向（下一首右侧、上一首左侧）滑入并回正，
+ *   不再"啪"地换一张图。转场放在共享元素内部，页面间的 morph 不受影响。
  */
 @Composable
 fun AlbumArt(
@@ -177,6 +182,8 @@ fun AlbumArt(
     shape: Shape = MaterialTheme.shapes.extraLarge,
     sharedKey: String? = null,
     contentScale: ContentScale = ContentScale.Crop,
+    animateChanges: Boolean = false,
+    changeDirection: Int = 1,
     content: (@Composable () -> Unit)? = null,
 ) {
     val shared = if (sharedKey != null) Modifier.albumSharedElement(sharedKey) else Modifier
@@ -187,12 +194,54 @@ fun AlbumArt(
                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
                 shape = shape,
             ) {}
-            AsyncImage(
-                model = url,
-                contentDescription = contentDescription,
-                contentScale = contentScale,
-                modifier = Modifier.matchParentSize(),
-            )
+            if (animateChanges) {
+                androidx.compose.animation.AnimatedContent(
+                    targetState = url,
+                    modifier = Modifier.matchParentSize(),
+                    label = "album-art",
+                    transitionSpec = {
+                        val dir = if (changeDirection < 0) -1 else 1
+                        val easing = androidx.compose.animation.core.FastOutSlowInEasing
+                        (
+                            androidx.compose.animation.fadeIn(
+                                animationSpec = androidx.compose.animation.core.tween(240, easing = easing),
+                            ) +
+                                androidx.compose.animation.slideInHorizontally(
+                                    animationSpec = androidx.compose.animation.core.tween(380, easing = easing),
+                                ) { full -> dir * (full / 18) } +
+                                androidx.compose.animation.scaleIn(
+                                    initialScale = 0.94f,
+                                    animationSpec = androidx.compose.animation.core.tween(380, easing = easing),
+                                )
+                            ).togetherWith(
+                            androidx.compose.animation.fadeOut(
+                                animationSpec = androidx.compose.animation.core.tween(200, easing = easing),
+                            ) +
+                                androidx.compose.animation.slideOutHorizontally(
+                                    animationSpec = androidx.compose.animation.core.tween(380, easing = easing),
+                                ) { full -> -dir * (full / 24) } +
+                                androidx.compose.animation.scaleOut(
+                                    targetScale = 1.03f,
+                                    animationSpec = androidx.compose.animation.core.tween(380, easing = easing),
+                                ),
+                        )
+                    },
+                ) { shown ->
+                    AsyncImage(
+                        model = shown,
+                        contentDescription = contentDescription,
+                        contentScale = contentScale,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            } else {
+                AsyncImage(
+                    model = url,
+                    contentDescription = contentDescription,
+                    contentScale = contentScale,
+                    modifier = Modifier.matchParentSize(),
+                )
+            }
             content?.invoke()
         }
     }

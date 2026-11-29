@@ -48,6 +48,17 @@ class Playback(private val ctx: Context) {
      */
     var onTrackStarted: ((Track) -> Unit)? = null
 
+    /**
+     * 跨专辑切歌：队列走到边界时向宿主要「相邻专辑」的曲目。
+     *
+     * 队列是按专辑建立的，最后/第一首再按下一首/上一首原本无事可做；宿主（MainActivity）
+     * 按首页专辑顺序找相邻专辑、异步取回曲目后回调。回调必须调用一次（取不到就给空列表）。
+     */
+    var neighborAlbumProvider: ((fromAlbumId: String, forward: Boolean, onReady: (List<Track>, String) -> Unit) -> Unit)? = null
+
+    /** 相邻专辑正在加载：避免连点把同一个请求发好几次 */
+    private var neighborLoading = false
+
     /** 切歌音量渐变时长（毫秒，0 = 关闭） */
     var fadeMs: Long = 260L
 
@@ -277,6 +288,7 @@ class Playback(private val ctx: Context) {
         if (tracks.isEmpty()) return
         queue = tracks
         albumId = album
+        neighborLoading = false
         // 已知需要转码的曲目直接给转码地址，避免"先失败再兜底"的那一下
         val items = tracks.map(::mediaItemOf)
         // 注意：流 URL 带 Subsonic 的 u/t/s（可重放凭据），日志必须脱敏
@@ -362,6 +374,7 @@ class Playback(private val ctx: Context) {
         queue = emptyList()
         index = -1
         albumId = null
+        neighborLoading = false
         // 曲目 id 属于某个服务器账号：换账号/清数据后旧的"需转码"结论不再可信
         transcodeNeeded.clear()
         positionMs = 0L
@@ -413,6 +426,10 @@ class Playback(private val ctx: Context) {
     }
 
     fun next() {
+        // 队列末尾按下一首：跨到相邻专辑的第一首（列表循环语义）
+        if (queue.isNotEmpty() && player.currentMediaItemIndex >= queue.lastIndex && playMode == PlayMode.LIST) {
+            if (requestNeighborAlbum(forward = true)) return
+        }
         switchWithFade {
             coverDirection = 1
             if (player.shuffleModeEnabled) {
@@ -430,6 +447,15 @@ class Playback(private val ctx: Context) {
     }
 
     fun prev() {
+        // 队列开头（且没播多久）按上一首：跨到相邻专辑的最后一首
+        if (
+            queue.isNotEmpty() &&
+            player.currentMediaItemIndex <= 0 &&
+            player.currentPosition <= 3_000L &&
+            playMode == PlayMode.LIST
+        ) {
+            if (requestNeighborAlbum(forward = false)) return
+        }
         switchWithFade {
             coverDirection = -1
             if (player.shuffleModeEnabled) {
@@ -442,6 +468,22 @@ class Playback(private val ctx: Context) {
             player.play()
             index = target
         }
+    }
+
+    /** 请求相邻专辑；有 provider 且没在加载时返回 true（调用方直接返回，等回调）。 */
+    private fun requestNeighborAlbum(forward: Boolean): Boolean {
+        val provider = neighborAlbumProvider ?: return false
+        if (neighborLoading) return true
+        neighborLoading = true
+        provider(albumId.orEmpty(), forward) { tracks, album ->
+            neighborLoading = false
+            if (tracks.isEmpty()) return@provider
+            play(tracks, if (forward) 0 else tracks.lastIndex, album)
+            // setMediaItems 会同步回调 onMediaItemTransition 并把方向重置成 1，
+            // 所以方向要在 play() 之后再写一次，否则"上一张专辑"的封面会从右边进来。
+            coverDirection = if (forward) 1 else -1
+        }
+        return true
     }
 
     fun seekTo(ms: Long) {

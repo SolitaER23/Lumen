@@ -132,6 +132,9 @@ fun PlayingScreen(
                 modifier = Modifier.size(248.dp),
                 shape = MaterialTheme.shapes.extraLarge,
                 sharedKey = coverKey,
+                // 切歌 / 跨专辑时封面按方向滑入淡出，而不是直接换图
+                animateChanges = true,
+                changeDirection = coverDirection,
             )
             Spacer(Modifier.height(LumenSizes.l))
             Text(
@@ -180,6 +183,8 @@ fun PlayingScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
+                // 不加底色/圈：与同排其它图标一致；颜色显式取 onSurface，
+                // 不再依赖默认 LocalContentColor，任何背景上都保持最高对比的一档。
                 IconButton(
                     onClick = {
                         haptics.navigate()
@@ -190,6 +195,7 @@ fun PlayingScreen(
                     Icon(
                         YoinSymbols.Lyrics,
                         contentDescription = L10n.t("全屏歌词"),
+                        tint = scheme.onSurface,
                         modifier = Modifier.size(24.dp),
                     )
                 }

@@ -218,14 +218,29 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         app.lumen.player.util.L10n.init(this)
-        // Pixel 10a 是 120Hz 面板：明确请求固定源 120Hz，动画期间才不会被降到 60
-        window.attributes = window.attributes.apply { preferredRefreshRate = 120f }
+        // Pixel 10a 是 120Hz 面板：把窗口的帧率投票设为 120，动画/滚动才有 120fps。
+        // 不能只写 preferredRefreshRate —— Android 15+ 不认这个旧字段，应用会被默认压到 60Hz。
+        app.lumen.player.ui.HighRefreshRate.request(this)
 
         app.lumen.player.ui.AmbientFx.init(this)
 
     setContent {
             App()
         }
+        // setContent 之后 DecorView 才挂到 WindowManager；post 保证投票落在已 attach 的窗口上。
+        window.decorView.post { app.lumen.player.ui.HighRefreshRate.request(this) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 从后台 / 对话框 / 分屏回来时重新投票（窗口重建或系统回收后偏好会丢）。
+        app.lumen.player.ui.HighRefreshRate.request(this)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        // 不可见时撤掉 120 投票，避免后台窗口继续把面板顶在高刷。
+        app.lumen.player.ui.HighRefreshRate.release(this)
     }
 }
 
@@ -796,6 +811,62 @@ private fun App() {
             // 但播放器仍在切歌；唯一键保证重复回调不会重复下载。
             val appCtx = ctx.applicationContext
             p.onTrackStarted = { t -> Downloads.autoDownload(appCtx, t, client) }
+        }
+    }
+
+    // 跨专辑切歌：按首页专辑列表的顺序找"相邻专辑"（到头循环），取回曲目后整队替换。
+    // 用 SideEffect 刷新闭包，协程里读到的 albums / 缓存都是最新值。
+    androidx.compose.runtime.SideEffect {
+        playback.neighborAlbumProvider = { fromAlbumId, forward, onReady ->
+            scope.launch {
+                var tracks: List<Track> = emptyList()
+                var targetId = ""
+                try {
+                    // 冷启动/刚登录时曲库可能还没拉完：先补一次，否则跨专辑会"点了没反应"
+                    var list = albums
+                    if (list.isEmpty()) {
+                        val fetched = withContext(Dispatchers.IO) {
+                            runCatching { client.albums() }.getOrNull()
+                        }
+                        if (!fetched.isNullOrEmpty()) {
+                            albums = fetched
+                            withContext(Dispatchers.IO) {
+                                runCatching { app.lumen.player.data.AlbumCache.save(ctx, fetched) }
+                            }
+                            list = fetched
+                        }
+                    }
+                    if (list.isNotEmpty()) {
+                        val idx = list.indexOfFirst { it.id == fromAlbumId }
+                        val target = when {
+                            idx < 0 -> null
+                            forward -> list.getOrNull(idx + 1) ?: list.firstOrNull()
+                            else -> list.getOrNull(idx - 1) ?: list.lastOrNull()
+                        }
+                        if (target != null && target.id != fromAlbumId) {
+                            val cached = albumTracksCache[target.id]
+                            val loaded = cached ?: withContext(Dispatchers.IO) {
+                                runCatching { client.tracks(target.id) }.getOrNull()
+                            }
+                            if (!loaded.isNullOrEmpty()) {
+                                if (cached == null) {
+                                    albumTracksCache[target.id] = loaded
+                                    withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            app.lumen.player.data.AlbumTracksCache.save(ctx, target.id, loaded)
+                                        }
+                                    }
+                                }
+                                tracks = loaded
+                                targetId = target.id
+                            }
+                        }
+                    }
+                } finally {
+                    // 回调必须调用一次：播放器靠它复位"正在加载相邻专辑"的标记
+                    onReady(tracks, targetId)
+                }
+            }
         }
     }
     // 纯同步赋值：不需要协程，也不需要 effect 节点
