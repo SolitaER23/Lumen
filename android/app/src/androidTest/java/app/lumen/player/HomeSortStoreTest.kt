@@ -6,6 +6,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.lumen.player.data.HomeSort
 import app.lumen.player.data.HomeSortStore
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,6 +38,38 @@ class HomeSortStoreTest {
         assertEquals(HomeSort.DEFAULT, HomeSortStore.artist(ctx))
         assertEquals(HomeSort.DEFAULT, HomeSortStore.sort(ctx, HomeSort.TAB_ALBUMS))
         assertEquals(HomeSort.DEFAULT, HomeSortStore.sort(ctx, HomeSort.TAB_ARTISTS))
+        // 名称是升序
+        assertFalse(HomeSortStore.albumDescending(ctx))
+        assertFalse(HomeSortStore.artistDescending(ctx))
+    }
+
+    @Test
+    fun directionIsSavedPerTab() {
+        // 选排序方式时方向按「自然方向」写入：发行年份 / 最近添加 / 专辑数量 都是倒序
+        HomeSortStore.setSort(ctx, HomeSort.TAB_ALBUMS, 1)
+        assertTrue(HomeSortStore.albumDescending(ctx))
+        HomeSortStore.setSort(ctx, HomeSort.TAB_ALBUMS, 4, descending = false)
+        assertFalse(HomeSortStore.albumDescending(ctx))
+        HomeSortStore.setSort(ctx, HomeSort.TAB_ARTISTS, 1, descending = false)
+        assertFalse(HomeSortStore.artistDescending(ctx))
+        HomeSortStore.setSort(ctx, HomeSort.TAB_ARTISTS, 1, descending = true)
+        assertTrue(HomeSortStore.artistDescending(ctx))
+
+        // 两个 tab 的方向互不影响
+        HomeSortStore.setSort(ctx, HomeSort.TAB_ALBUMS, 2, descending = false)
+        assertFalse(HomeSortStore.albumDescending(ctx))
+        assertTrue(HomeSortStore.artistDescending(ctx))
+    }
+
+    @Test
+    fun missingDirectionKeyUsesModeNature() {
+        // 老版本只存了 mode：方向按自然方向推断，不能一律当升序
+        prefs().edit().putInt("album", 4).putInt("artist", 1).commit()
+        assertTrue(HomeSortStore.albumDescending(ctx))
+        assertTrue(HomeSortStore.artistDescending(ctx))
+        prefs().edit().putInt("album", 0).putInt("artist", 0).commit()
+        assertFalse(HomeSortStore.albumDescending(ctx))
+        assertFalse(HomeSortStore.artistDescending(ctx))
     }
 
     @Test

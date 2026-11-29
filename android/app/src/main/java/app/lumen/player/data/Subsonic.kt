@@ -22,6 +22,13 @@ data class Album(
     val coverId: String,
     val songCount: Int,
     val year: Int,
+    /**
+     * 加入曲库的时间（epoch 毫秒，Subsonic 的 `created`）。
+     *
+     * 0 表示服务器没给这个字段（旧存档、部分实现）：排序时按名称兜底，
+     * 不会因为全是 0 而把列表顺序打乱。
+     */
+    val created: Long = 0L,
 )
 
 /**
@@ -101,8 +108,24 @@ internal fun parseAlbumList(root: JSONObject): List<Album> {
             coverId = a.optString("coverArt"),
             songCount = a.optInt("songCount"),
             year = a.optInt("year"),
+            created = parseCreatedMs(a.optString("created")),
         )
     }
+}
+
+/**
+ * Subsonic / OpenSubsonic 的 `created` 是 ISO-8601（Navidrome 返回 `2016-06-20T00:00:00Z`）。
+ *
+ * 解析失败一律返回 0，不抛异常：一张专辑的日期格式不对不能把整个曲库列表打掉，
+ * 排序端会把 0 当作「最旧」并用名称兜底。
+ */
+internal fun parseCreatedMs(raw: String): Long {
+    if (raw.isBlank()) return 0L
+    return runCatching { java.time.OffsetDateTime.parse(raw).toInstant().toEpochMilli() }
+        .recoverCatching {
+            java.time.LocalDateTime.parse(raw).toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
+        }
+        .getOrDefault(0L)
 }
 
 /** `getAlbum` 的 `subsonic-response` 根节点 → 曲目（按碟号、轨号排序） */
@@ -165,6 +188,7 @@ internal fun parseArtistDetail(root: JSONObject): Pair<Artist, List<Album>>? {
             coverId = al.optString("coverArt"),
             songCount = al.optInt("songCount"),
             year = al.optInt("year"),
+            created = parseCreatedMs(al.optString("created")),
         )
     }.sortedByDescending { it.year }
     return artist to albums

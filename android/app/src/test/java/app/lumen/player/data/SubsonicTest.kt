@@ -46,7 +46,7 @@ class SubsonicTest {
         val root = JSONObject(
             """
             {"albumList2":{"album":[
-              {"id":"a1","name":"Album One","artist":"Artist A","coverArt":"c1","songCount":12,"year":2024},
+              {"id":"a1","name":"Album One","artist":"Artist A","coverArt":"c1","songCount":12,"year":2024,"created":"2024-03-01T10:20:30Z"},
               {"id":"a2","name":"Album Two","artist":"Artist B","coverArt":"c2","songCount":8,"year":1999}
             ]}}
             """.trimIndent(),
@@ -58,6 +58,18 @@ class SubsonicTest {
         assertEquals("c1", albums[0].coverId)
         assertEquals(12, albums[0].songCount)
         assertEquals(2024, albums[0].year)
+        // created 解析成 epoch 毫秒；服务器没给（a2）时是 0，不会抛异常
+        assertEquals(java.time.OffsetDateTime.parse("2024-03-01T10:20:30Z").toInstant().toEpochMilli(), albums[0].created)
+        assertEquals(0L, albums[1].created)
+    }
+
+    @Test
+    fun parseCreatedHandlesIsoAndGarbage() {
+        assertEquals(1_466_380_800_000L, parseCreatedMs("2016-06-20T00:00:00Z"))
+        // 没有时区后缀的写法也认，按 UTC 解释
+        assertEquals(1_466_380_800_000L, parseCreatedMs("2016-06-20T00:00:00"))
+        assertEquals(0L, parseCreatedMs(""))
+        assertEquals(0L, parseCreatedMs("not-a-date"))
     }
 
     @Test

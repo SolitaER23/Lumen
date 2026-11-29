@@ -322,5 +322,10 @@ object L10n {
         "下载目录" to "Download folder",
         "更改" to "Change",
         "恢复默认目录" to "Use default folder",
+
+        // ---- 排序方式与方向 ----
+        "最近添加" to "Recently added",
+        "升序 ↑" to "Ascending ↑",
+        "降序 ↓" to "Descending ↓",
     )
 }

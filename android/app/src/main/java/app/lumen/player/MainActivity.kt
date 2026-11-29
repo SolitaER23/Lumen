@@ -362,6 +362,9 @@ private fun App() {
     // 初值从磁盘读回，冷启动 / 进程被杀后仍是上次的选择。真正的写入在 onSortChange。
     var albumSort by remember { mutableIntStateOf(HomeSortStore.album(ctx)) }
     var artistSort by remember { mutableIntStateOf(HomeSortStore.artist(ctx)) }
+    // 方向（true = 倒序）与排序方式分开存：方向是用户显式切换的，重复进入页面不能丢
+    var albumSortDesc by remember { mutableStateOf(HomeSortStore.albumDescending(ctx)) }
+    var artistSortDesc by remember { mutableStateOf(HomeSortStore.artistDescending(ctx)) }
     val homeCache = remember { HomeCache() }
     val albumTracksCache = remember { mutableStateMapOf<String, List<Track>>() }
     val saveableStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
@@ -764,6 +767,8 @@ private fun App() {
             if (wiped.isSuccess) {
                 albumSort = HomeSort.DEFAULT
                 artistSort = HomeSort.DEFAULT
+                albumSortDesc = HomeSort.defaultDescending(HomeSort.TAB_ALBUMS, HomeSort.DEFAULT)
+                artistSortDesc = HomeSort.defaultDescending(HomeSort.TAB_ARTISTS, HomeSort.DEFAULT)
             }
             cfg = ServerConfig("", "", "")
             loggedIn = false
@@ -1326,19 +1331,35 @@ private fun App() {
                             onTabChange = { homeTab = it },
                             albumSort = albumSort,
                             artistSort = artistSort,
-                            onSortChange = { whichTab, mode ->
+                            albumSortDesc = albumSortDesc,
+                            artistSortDesc = artistSortDesc,
+                            onSortChange = { whichTab, mode, descending ->
                                 // 先落盘再更新状态：写盘返回的是校验过的值（非法值会回退默认），
                                 // 避免菜单高亮和列表排序不一致
                                 if (whichTab == HomeSort.TAB_ARTISTS) {
-                                    artistSort = HomeSortStore.setSort(ctx, HomeSort.TAB_ARTISTS, mode)
+                                    artistSort = HomeSortStore.setSort(ctx, HomeSort.TAB_ARTISTS, mode, descending)
+                                    artistSortDesc = descending
                                 } else {
-                                    albumSort = HomeSortStore.setSort(ctx, HomeSort.TAB_ALBUMS, mode)
+                                    albumSort = HomeSortStore.setSort(ctx, HomeSort.TAB_ALBUMS, mode, descending)
+                                    albumSortDesc = descending
                                 }
                             },
                             cache = homeCache,
                         )
                     } else {
                         val album = key.album
+                        val isThisAlbumCurrent = current?.albumId == album.id
+                        // 专辑页的「继续播放」：只有「不是当前队列」时才需要读存档
+                        // （当前专辑的暂停/继续由主按钮负责）。读盘放 IO，不在组合阶段碰磁盘。
+                        var albumResume by remember(album.id) {
+                            mutableStateOf<app.lumen.player.data.AlbumResumeStore.Resume?>(null)
+                        }
+                        LaunchedEffect(album.id, isThisAlbumCurrent) {
+                            albumResume = if (isThisAlbumCurrent) null
+                            else withContext(Dispatchers.IO) {
+                                app.lumen.player.data.AlbumResumeStore.get(ctx, album.id)
+                            }
+                        }
                         val albumTracks = albumTracksCache[album.id]
                         if (albumTracks == null) {
                             LaunchedEffect(album.id) {
@@ -1379,9 +1400,18 @@ private fun App() {
                             // 按钮状态完全由播放器推导：playing 来自 ExoPlayer 回调，
                             // 专辑归属用当前曲目的 albumId（搜索队列里播本专辑曲目也算）
                             isPlaying = playback.playIntent,
-                            isCurrentAlbum = current?.albumId == album.id,
+                            isCurrentAlbum = isThisAlbumCurrent,
+                            resumeTrackId = albumResume?.trackId,
+                            resumePositionMs = albumResume?.positionMs ?: 0L,
                             onBack = { goBack() },
                             onToggle = { playback.toggle() },
+                            onContinue = { start, pos ->
+                                val list = albumTracksCache[album.id].orEmpty()
+                                if (list.isNotEmpty()) {
+                                    playback.play(list, start, album.id, startPositionMs = pos)
+                                    playback.tick()
+                                }
+                            },
                             onShuffle = {
                                 val list = albumTracksCache[album.id].orEmpty()
                                 if (list.isNotEmpty()) {
@@ -1568,8 +1598,8 @@ private fun App() {
                                 coverModifier = current?.let { track ->
                                     Modifier.coverSharedElement(app.lumen.player.ui.miniBarCoverKey(track.albumId), barScope)
                                 } ?: Modifier,
-                                // 只在「有歌 + 时长已知」时显示进度条（这两个都是低频状态），
-                                // 进度本身用 lambda 交给 LinearProgressIndicator 在绘制阶段读。
+                                // 只在「有歌 + 时长已知」时显示进度环（这两个都是低频状态），
+                                // 进度本身用 lambda 交给进度环在绘制阶段读。
                                 showProgress = current != null &&
                                     (playback.durationMs > 0L || (current?.seconds ?: 0) > 0),
                                 progressProvider = {

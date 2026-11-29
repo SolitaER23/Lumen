@@ -19,6 +19,9 @@ import java.util.UUID
  *
  * 播放器是 [PlaybackEngine] 里的同一份实例，所以 UI 上的操作与通知按钮完全同步。
  * 通知用平台 `Notification.MediaStyle` 自己拼，避免依赖 Media3 的默认通知实现。
+ *
+ * 生命周期约定：按 Home / 锁屏 / 直接息屏都只是退到后台，播放继续；
+ * **从最近任务划掉**则视为明确结束这次使用——暂停、落盘进度、撤通知并停服务。
  */
 @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
 class PlaybackService : MediaSessionService() {
@@ -81,9 +84,21 @@ class PlaybackService : MediaSessionService() {
         return START_NOT_STICKY
     }
 
+    /**
+     * 从最近任务划掉：用户明确结束这次使用。
+     *
+     * 旧实现只在「没在播」时 stopSelf()，播放中划掉则什么都不做：前台服务带着
+     * 播放通知继续跑，音乐也不停。现在一律先暂停并落盘进度，再撤通知、停服务；
+     * 按 Home / 锁屏不会走到这里，后台继续播放的行为保持不变。
+     * 不能用 manifest 的 `android:stopWithTask`：那样系统只销毁服务、不碰播放器，
+     * 会留下「通知没了但还在出声」的状态。
+     */
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val p = PlaybackEngine.peek()?.player
-        if (p == null || !p.playWhenReady) stopSelf()
+        app.lumen.player.util.Logx.i("LumenPlayback", "onTaskRemoved: 暂停并停止服务")
+        PlaybackEngine.peek()?.stopForTaskRemoval()
+        // 先撤前台通知再停服务，避免通知要等服务真正销毁才消失
+        stopForeground(android.app.Service.STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     override fun onDestroy() {

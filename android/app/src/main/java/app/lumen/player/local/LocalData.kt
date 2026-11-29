@@ -69,6 +69,7 @@ object LocalData {
                 "lumen_recent",
                 "lumen_home_scroll",
                 "lumen_home_sort",
+                "lumen_album_resume",
                 "lumen_history",
                 "lumen_downloads",
             )

@@ -32,6 +32,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -103,7 +104,10 @@ fun HomeScreen(
     // 不放在本组件的 remember 里（那样离开首页就会退回默认）
     albumSort: Int = HomeSort.DEFAULT,
     artistSort: Int = HomeSort.DEFAULT,
-    onSortChange: (tab: Int, mode: Int) -> Unit = { _, _ -> },
+    /** 排序方向：true = 倒序（与排序方式一起由调用方落盘） */
+    albumSortDesc: Boolean = false,
+    artistSortDesc: Boolean = false,
+    onSortChange: (tab: Int, mode: Int, descending: Boolean) -> Unit = { _, _, _ -> },
     /**
      * 当前正在播放的专辑 id（而不是曲目对象）。
      * 只传 id：它一换歌才变，不像 positionMs 每 250ms 变一次，首页不会因此整页重组。
@@ -120,6 +124,7 @@ fun HomeScreen(
     // 每页用自己的排序方式：专辑页按 albumSort、艺人页按 artistSort，
     // 切 tab 不会把另一页的选择覆盖掉（与旧版「按 tab 记忆排序」一致）
     val tabSort = if (tab == HomeSort.TAB_ARTISTS) artistSort else albumSort
+    val tabDesc = if (tab == HomeSort.TAB_ARTISTS) artistSortDesc else albumSortDesc
     val sortIndex = HomeSort.sanitize(tab, tabSort)
     var showSort by remember { mutableStateOf(false) }
     val artists = cache.artists
@@ -148,23 +153,46 @@ fun HomeScreen(
         }
     }
 
+    // 菜单顺序可以调整，但 mode 必须沿用 HomeSort 的持久化含义（新选项只能往后加），
+    // 所以这里用「文案 + mode」的列表，而不是菜单下标直接当存档值。
     val sortOptions = when (tab) {
-        1 -> listOf(L10n.t("名称"), L10n.t("专辑数量"))
-        else -> listOf(L10n.t("字母顺序"), L10n.t("发行年份"), L10n.t("歌曲数量"), L10n.t("艺人"))
+        HomeSort.TAB_ARTISTS -> listOf(
+            SortOption(L10n.t("名称"), 0),
+            SortOption(L10n.t("专辑数量"), 1),
+        )
+        else -> listOf(
+            SortOption(L10n.t("字母顺序"), 0),
+            SortOption(L10n.t("最近添加"), 4),
+            SortOption(L10n.t("发行年份"), 1),
+            SortOption(L10n.t("歌曲数量"), 2),
+            SortOption(L10n.t("艺人"), 3),
+        )
     }
-    // 排序只在「列表或排序方式变化」时算一次：positionMs 每 250ms 推进一次，本页每秒会重组 4 次，
+    // 排序只在「列表或排序方式/方向变化」时算一次：positionMs 每 250ms 推进一次，本页每秒会重组 4 次，
     // 之前每次重组都对整个曲库重做一遍 O(N log N) 排序（比较器里还带 lowercase() 分配）。
-    val sortedAlbums = remember(albums, albumSort) { HomeSort.albums(albums, albumSort) }
-    val sortedArtists = remember(artists, artistSort) { HomeSort.artists(artists, artistSort) }
+    val sortedAlbums = remember(albums, albumSort, albumSortDesc) {
+        HomeSort.albums(albums, albumSort, albumSortDesc)
+    }
+    val sortedArtists = remember(artists, artistSort, artistSortDesc) {
+        HomeSort.artists(artists, artistSort, artistSortDesc)
+    }
 
     val scheme = MaterialTheme.colorScheme
     val haptics = rememberLumenHaptics()
-    val sortLabel = sortOptions.getOrElse(sortIndex) { L10n.t("字母顺序") }
+    val sortLabel = sortOptions.firstOrNull { it.mode == sortIndex }?.label ?: L10n.t("字母顺序")
+    // 方向用箭头表达：一行副标题里再加「升序/降序」会太长，箭头本身在排序菜单里有图例
+    val directionArrow = if (tabDesc) " ↓" else " ↑"
     val sectionTitle = if (tab == 1) L10n.t("全部艺人") else L10n.t("全部专辑")
     val sectionTrailing = if (tab == 1) {
-        L10n.tf("共 ${artists.size} 位 · $sortLabel", "${artists.size} total · $sortLabel")
+        L10n.tf(
+            "共 ${artists.size} 位 · $sortLabel$directionArrow",
+            "${artists.size} total · $sortLabel$directionArrow",
+        )
     } else {
-        L10n.tf("共 ${albums.size} 张 · $sortLabel", "${albums.size} total · $sortLabel")
+        L10n.tf(
+            "共 ${albums.size} 张 · $sortLabel$directionArrow",
+            "${albums.size} total · $sortLabel$directionArrow",
+        )
     }
 
     // 顶栏浮在内容之上：状态栏 + 56dp。内容用同样的顶部内边距起排，
@@ -265,21 +293,51 @@ fun HomeScreen(
                 color = scheme.onSurface,
                 modifier = Modifier.padding(horizontal = LumenSizes.l, vertical = LumenSizes.xs),
             )
-            Spacer(Modifier.height(LumenSizes.xs))
-            sortOptions.forEachIndexed { i, label ->
+            // 方向切换：就放在列表上方，选中排序方式后不用再进二级菜单
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = LumenSizes.l, vertical = LumenSizes.xs),
+                horizontalArrangement = Arrangement.spacedBy(LumenSizes.xs),
+            ) {
+                FilterChip(
+                    selected = !tabDesc,
+                    onClick = {
+                        if (tabDesc) {
+                            haptics.segment()
+                            onSortChange(tab, sortIndex, false)
+                        }
+                    },
+                    label = { Text(L10n.t("升序 ↑"), style = MaterialTheme.typography.labelLarge) },
+                )
+                FilterChip(
+                    selected = tabDesc,
+                    onClick = {
+                        if (!tabDesc) {
+                            haptics.segment()
+                            onSortChange(tab, sortIndex, true)
+                        }
+                    },
+                    label = { Text(L10n.t("降序 ↓"), style = MaterialTheme.typography.labelLarge) },
+                )
+            }
+            Spacer(Modifier.height(LumenSizes.xxs))
+            sortOptions.forEach { option ->
                 ListItem(
                     headlineContent = {
-                        Text(label, style = MaterialTheme.typography.bodyLarge)
+                        Text(option.label, style = MaterialTheme.typography.bodyLarge)
                     },
                     leadingContent = {
-                        RadioButton(selected = i == sortIndex, onClick = null)
+                        RadioButton(selected = option.mode == sortIndex, onClick = null)
                     },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier
                         .padding(horizontal = LumenSizes.xs)
                         .clickable {
                             haptics.segment()
-                            onSortChange(tab, i)
+                            // 换排序方式时方向回到它的自然方向（年份 → 最新在前、名称 → A→Z）；
+                            // 再点同一项只关闭菜单，不重置用户手动切过的方向
+                            if (option.mode != sortIndex) {
+                                onSortChange(tab, option.mode, HomeSort.defaultDescending(tab, option.mode))
+                            }
                             showSort = false
                         },
                 )
@@ -680,3 +738,6 @@ private fun ArtistList(
         }
     }
 }
+
+/** 排序菜单项：UI 文案 + HomeSort 的持久化下标（两者解耦，菜单顺序可调）。 */
+private data class SortOption(val label: String, val mode: Int)

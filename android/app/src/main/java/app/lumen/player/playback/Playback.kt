@@ -11,6 +11,7 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import app.lumen.player.data.AlbumResumeStore
 import app.lumen.player.data.Track
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -138,6 +139,9 @@ class Playback(private val ctx: Context) {
                 refreshPlayIntent()
                 if (isPlaying) {
                     current?.let { track -> runCatching { onTrackStarted?.invoke(track) } }
+                } else {
+                    // 暂停 / 缓冲中断 / 播完：把「这张专辑听到哪」落一次盘
+                    rememberResume(force = true)
                 }
                 app.lumen.player.util.Logx.i("LumenPlay", "isPlaying=$isPlaying state=${player.playbackState} pwr=${player.playWhenReady}")
             }
@@ -152,6 +156,8 @@ class Playback(private val ctx: Context) {
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 index = player.currentMediaItemIndex
+                // 切歌即记一次：专辑页「继续播放」认的是「上次听的是哪首」
+                rememberResume(force = true)
                 if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) {
                     coverDirection = 1
                     val track = queue.getOrNull(index)
@@ -284,8 +290,16 @@ class Playback(private val ctx: Context) {
         }
     }
 
-    fun play(tracks: List<Track>, startIndex: Int, album: String) {
+    /**
+     * 播放一张专辑。
+     *
+     * @param startPositionMs 从这首歌的第几毫秒开始（专辑页「继续播放」用；0 = 从头）
+     */
+    fun play(tracks: List<Track>, startIndex: Int, album: String, startPositionMs: Long = 0L) {
         if (tracks.isEmpty()) return
+        // 换队列前先把「上一张专辑听到哪」记准：tick 每 5 秒才写一次，
+        // 直接点另一张专辑时可能差几秒，不补这一下「继续播放」会退回到更早的位置
+        rememberResume(force = true)
         queue = tracks
         albumId = album
         neighborLoading = false
@@ -297,15 +311,17 @@ class Playback(private val ctx: Context) {
                 "suffix=${tracks[startIndex].suffix} " +
                 "uri=${app.lumen.player.util.Redact.url(items[startIndex].localConfiguration?.uri?.toString())}",
         )
-        // 新队列：先把对外暴露的进度清零，避免播放页用上一首的 position/duration 算比例
-        positionMs = 0L
+        // 新队列：先把对外暴露的进度设成起播位置，避免播放页用上一首的 position/duration 算比例
+        val startPos = startPositionMs.coerceAtLeast(0L)
+        positionMs = startPos
         durationMs = 0L
-        player.setMediaItems(items, startIndex.coerceIn(0, items.lastIndex), 0L)
+        player.setMediaItems(items, startIndex.coerceIn(0, items.lastIndex), startPos)
         player.prepare()
         player.play()
         startFadeIn()
         index = startIndex
         refreshPlayIntent()
+        rememberResume(force = true)
         runCatching { onTrackStarted?.invoke(tracks[startIndex]) }
     }
 
@@ -324,6 +340,7 @@ class Playback(private val ctx: Context) {
             // 暂停时 tick 不再跑，必须显式落一次进度，否则冷启动会回到 0:00
             savePositionOnly()
             saveState()
+            rememberResume(force = true)
         } else {
             if (player.mediaItemCount == 0 && queue.isNotEmpty()) {
                 // 冷启动后第一次播放：按上次的曲目与进度装载
@@ -388,6 +405,21 @@ class Playback(private val ctx: Context) {
     /** 队列签名：队列或索引变化才重写 JSON，避免每 3 秒序列化上千首曲目。 */
     private var savedQueueSignature: Int? = null
 
+    /** 专辑级「上次听到哪」的节流：tick 每 250ms 调一次，没必要每次都落盘。 */
+    private var resumeSavedAt = 0L
+
+    /** 记录「这张专辑上次听到哪首、听到哪」，供专辑页的「继续播放」。 */
+    private fun rememberResume(force: Boolean = false) {
+        val album = albumId ?: return
+        val track = current ?: return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force && now - resumeSavedAt < RESUME_SAVE_INTERVAL_MS) return
+        // 冷启动恢复态曲目还没装进播放器：保留 restore() 给的进度，别用 0 覆盖
+        val position = if (player.mediaItemCount > 0) player.currentPosition else positionMs
+        resumeSavedAt = now
+        runCatching { AlbumResumeStore.save(ctx, album, track.id, position.coerceAtLeast(0L)) }
+    }
+
     private fun queueSignature(): Int =
         queue.size * 31 + (albumId?.hashCode() ?: 0) + index
 
@@ -402,6 +434,30 @@ class Playback(private val ctx: Context) {
     /** 只写进度（播放中每 3 秒一次）。 */
     private fun savePositionOnly() {
         runCatching { PlaybackStateStore.savePosition(ctx, positionMs) }
+    }
+
+    /**
+     * 从最近任务移除应用时的收尾：暂停并落盘进度。
+     *
+     * 之后无论是重新打开应用（同一个进程里播放器保持暂停），还是进程已被回收
+     * 后冷启动走 [restore]，都会停在刚才听的位置，而不会在通知消失后继续出声。
+     * 只 pause 不 stop：stop() 会回到 IDLE，下次点播放要重新 prepare 并从
+     * resumePosition 起播，进度容易丢。
+     */
+    fun stopForTaskRemoval() {
+        cancelFade(true)
+        runCatching {
+            // 冷启动恢复后曲目还没装进播放器（媒体项数 = 0），这时读 currentPosition 只有 0，
+            // 会把「上次听到哪」抹掉；只有真的装载过才以播放器为准，否则保留 restore() 给的进度。
+            if (player.mediaItemCount > 0 && player.playbackState != Player.STATE_IDLE) {
+                positionMs = player.currentPosition.coerceAtLeast(0L)
+            }
+            player.pause()
+        }
+        // saveState() 在「队列签名没变」时会提前返回，所以进度必须单独写一次
+        savePositionOnly()
+        saveState()
+        rememberResume(force = true)
     }
 
     fun enforcePaused() {
@@ -489,6 +545,8 @@ class Playback(private val ctx: Context) {
     fun seekTo(ms: Long) {
         player.seekTo(ms.coerceAtLeast(0L))
         positionMs = ms.coerceAtLeast(0L)
+        // 拖动进度后马上离开页面：专辑页的「继续播放」也要反映新位置
+        rememberResume(force = true)
     }
 
     private var lastSaveAt = 0L
@@ -506,6 +564,7 @@ class Playback(private val ctx: Context) {
             // 队列变了就写队列，否则只写一个小 Long
             if (queueSignature() != savedQueueSignature) saveState() else savePositionOnly()
         }
+        rememberResume()
         logd(
             "tick state=${player.playbackState} playing=${player.isPlaying} pos=$positionMs dur=$durationMs " +
                 "buf=${player.bufferedPercentage} err=${player.playerError?.errorCodeName}",
@@ -516,6 +575,10 @@ class Playback(private val ctx: Context) {
         player.release()
     }
 
+    private companion object {
+        /** 播放中「专辑进度」落盘间隔：切歌 / 暂停 / 拖动会立即写，其余按这个节流。 */
+        const val RESUME_SAVE_INTERVAL_MS = 5_000L
+    }
 }
 
 /** 播放模式：列表循环、单曲循环、随机播放。 */

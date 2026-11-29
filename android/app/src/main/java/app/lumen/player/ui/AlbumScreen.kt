@@ -48,6 +48,7 @@ import app.lumen.player.data.Album
 import app.lumen.player.data.Track
 import app.lumen.player.data.absoluteStart
 import app.lumen.player.data.discsOf
+import app.lumen.player.data.resumeStartMs
 import app.lumen.player.data.tracksOfDisc
 import com.gpo.yoin.symbols.YoinSymbols
 
@@ -57,6 +58,8 @@ import com.gpo.yoin.symbols.YoinSymbols
  * - hero 封面用共享元素 key，和首页卡片、播放页封面同一条动画；
  * - 主操作是 filled Button：本专辑正在播放时显示「暂停」，暂停时显示「继续播放」，
  *   其余情况才是「播放」（语义见 [albumPlayAction]）；次操作 FilledTonalButton「随机」；
+ * - 这张专辑**不是**当前队列、但以前听过时，多一个「继续播放」：回到上次的曲目与位置
+ *   （记录由播放器写入 [app.lumen.player.data.AlbumResumeStore]，曲目 id 已在本页校验）；
  * - 多碟用 FilterChip 切换，曲目行用 Surface + M3 字阶，当前曲目用 primaryContainer。
  */
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
@@ -74,12 +77,18 @@ fun AlbumScreen(
     isPlaying: Boolean,
     /** 当前曲目是否属于这张专辑：决定主按钮是「播放本专辑」还是「暂停/继续」 */
     isCurrentAlbum: Boolean,
+    /** 上次听到的曲目 id（来自 [app.lumen.player.data.AlbumResumeStore]；不在本专辑里就忽略） */
+    resumeTrackId: String? = null,
+    /** 上次听到的位置（毫秒） */
+    resumePositionMs: Long = 0L,
     onBack: () -> Unit,
     /** 从某首开始播（本专辑不是当前队列时，或点了非当前曲目） */
     onPlay: (startIndex: Int) -> Unit,
     /** 暂停 / 继续当前播放（不重建队列，保留进度） */
     onToggle: () -> Unit,
     onShuffle: () -> Unit,
+    /** 「继续播放」：从本专辑第 [startIndex] 首、第 [positionMs] 毫秒起播 */
+    onContinue: (startIndex: Int, positionMs: Long) -> Unit = { _, _ -> },
 ) {
     androidx.activity.compose.BackHandler { onBack() }
     val scheme = MaterialTheme.colorScheme
@@ -99,6 +108,13 @@ fun AlbumScreen(
     // 主按钮的唯一状态来源：由「当前曲目是否属于本专辑 + 播放器是否在播」推导。
     // 不再用页面内 boolean 缓存，离开页面/切歌/在播放页暂停后回到这里都能立即对齐。
     val playAction = albumPlayAction(isCurrentAlbum = isCurrentAlbum, isPlaying = isPlaying)
+
+    // 「继续播放」只对「不是当前队列」的专辑出现：当前专辑的继续/暂停由主按钮负责。
+    // 存档里的曲目 id 必须还在本专辑曲目里（换服务器 / 曲库重建后旧 id 可能已不存在）。
+    val resumeIndex = if (isCurrentAlbum) -1 else tracks.indexOfFirst { it.id == resumeTrackId }
+    val resumeAt = resumeIndex.takeIf { it >= 0 }
+        ?.let { resumeStartMs(resumePositionMs, tracks[it].seconds) }
+        ?: 0L
 
     // 列表增删/移动统一走 M3 动效规格（效果 = 淡入淡出；位置 = 空间 spring）
     val fastEffects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
@@ -204,6 +220,35 @@ fun AlbumScreen(
                     }
                 }
             }
+            if (resumeIndex >= 0) {
+                item {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = LumenSizes.l, vertical = LumenSizes.xxs),
+                    ) {
+                        FilledTonalButton(
+                            onClick = {
+                                haptics.confirm()
+                                onContinue(resumeIndex, resumeAt)
+                            },
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            shape = ButtonDefaults.shape,
+                        ) {
+                            Icon(YoinSymbols.PlayFilled, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(LumenSizes.xs))
+                            Text(L10n.t("继续播放"), style = MaterialTheme.typography.titleSmall)
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                L10n.tf(
+                                    "第 ${resumeIndex + 1} 首 · ${clockText(resumeAt)}",
+                                    "Track ${resumeIndex + 1} · ${clockText(resumeAt)}",
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = scheme.onSecondaryContainer.copy(alpha = 0.72f),
+                            )
+                        }
+                    }
+                }
+            }
             if (showList && discKeys.size > 1) {
                 item {
                     Row(
@@ -293,6 +338,12 @@ fun AlbumScreen(
         }
     }
 }
+/** 毫秒 → `m:ss`（「继续播放」右侧的进度提示）。 */
+private fun clockText(ms: Long): String {
+    val total = (ms / 1000).coerceAtLeast(0L)
+    return "%d:%02d".format(total / 60, total % 60)
+}
+
 /**
  * 曲目序号前的下载状态标记（M3 Expressive）。
  *
