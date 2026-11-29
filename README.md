@@ -72,7 +72,7 @@ Android 上的自托管音乐播放器：**Kotlin + Jetpack Compose**，通过 S
 
 ## 关键附件
 
-当前正式直发版本：**0.97.0 / versionCode 237**
+当前正式直发版本：**0.98.0 / versionCode 238**
 
 - [分发包与校验说明](docs/distribution.md)
 - [用户指南](docs/user-guide.md)
@@ -81,7 +81,7 @@ Android 上的自托管音乐播放器：**Kotlin + Jetpack Compose**，通过 S
 - [兼容性说明](docs/compatibility.md)
 - [Release CI](.github/workflows/release.yml)
 - 官方更新渠道：[GitHub Releases](https://github.com/SolitaER23/Lumen/releases)（应用内「设置 → 关于 → 检查更新」直达）
-- 分发包：`dist/Lumen-0.97.0.apk`、`dist/SHA256SUMS.txt`
+- 分发包：`dist/Lumen-0.98.0.apk`、`dist/SHA256SUMS.txt`
 - 发布后同步元数据：`python scripts/update-release-metadata.py`
 
 ## 构建

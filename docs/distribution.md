@@ -4,10 +4,10 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 版本 | `0.97.0` / `versionCode 237` |
-| APK | `Lumen-0.97.0.apk` |
-| 文件大小 | `3,295,351` 字节（约 3.1 MiB） |
-| SHA-256 | `61F880A6503DE2B262C15EDB8CE7EBDB4691E32F0EF6CC1FB98E2D5573F17091` |
+| 版本 | `0.98.0` / `versionCode 238` |
+| APK | `Lumen-0.98.0.apk` |
+| 文件大小 | `3,312,855` 字节（约 3.2 MiB） |
+| SHA-256 | `8B2434342B714D44252D1F780A089C5DB245CB15AE14779DF0D36678DA40D942` |
 | 签名证书 DN | `CN=Lumen, OU=Release, O=Lumen, L=Shanghai, ST=Shanghai, C=CN` |
 | 证书 SHA-256 | `c1b188500af0f966cfebec1c58de8908c8cccc4b3b6a65250fab02d43bd60a37` |
 | 最低系统 | Android 8.0（API 26） |
@@ -19,6 +19,25 @@
 
 > 0.51.0 将编译 / 目标 SDK 升到 Android 17（API 37），并全量升级依赖；相比 0.50.5（11.7 MB），
 > 包体增大到约 13.1 MiB。签名证书未变，可从 0.50.x 直接覆盖安装并保留本机数据。
+
+### 0.98.0 验证（2026-11-29）
+
+本版是一个停播修复 + 三项功能：划掉任务停止播放、迷你条环形进度、排序方向与最近添加、专辑续播。
+验证重点是「覆盖升级不丢数据 + 每项新行为真的生效」：
+
+| 项 | 结果 | 关键记录 |
+| --- | --- | --- |
+| `assembleRelease`（正式 keystore + R8 + lint vital） | ✅ 通过 | 42 s，产物 3,312,855 字节 |
+| `apksigner verify` | ✅ 证书与上表一致 | DN 与 SHA-256 均未变 |
+| `aapt2 dump badging` | ✅ | `versionName 0.98.0` / `versionCode 238` / `targetSdk 37` / `arm64-v8a` |
+| 覆盖安装 0.97.0(237) → 0.98.0(238) | ✅ 同签名升级 | `firstInstallTime` 保留（2026-11-26 18:56:53），86 张曲库、账号、排序、播放进度与续播记录未丢 |
+| 划掉任务停播 | ✅ | 播放中划掉 → 声音停、前台通知与服务退场；按 Home 仍继续播放 |
+| 迷你条环形进度 | ✅ | 底部横线进度条移除，进度改画在播放/暂停按钮外圈；深浅色与封面取色下都可读 |
+| 排序 | ✅ | 新增「最近添加」与升/降序；升序/降序顺序确实相反（Blue Banisters ↔ DJMAX Trilogy），重启后保持 |
+| 专辑续播 | ✅ | Blue Banisters 听到 2:31 → 切到 Born To Die → 回 Blue Banisters 显示「继续播放 · 第 5 首 · 2:31」，点击后媒体会话 `position=152013ms`、`active item=第 5 首` |
+| 单测 / 仪器测试 | ✅ | 88 个 JVM 用例；HomeSortStoreTest 6 + LocalDataWipeTest 2 |
+| 冷启动 / 崩溃 | ✅ | `logcat`、dropbox 无崩溃或 ANR |
+| 应用内「更新日志」 | ✅ | APK 内 `assets/CHANGELOG.md` 顶部为 `[0.98.0]` |
 
 ### 0.97.0 验证（2026-11-29）
 
@@ -64,12 +83,12 @@
 校验示例：
 
 ```bash
-sha256sum Lumen-0.97.0.apk
-# 应输出 61F880A6503DE2B262C15EDB8CE7EBDB4691E32F0EF6CC1FB98E2D5573F17091
+sha256sum Lumen-0.98.0.apk
+# 应输出 8B2434342B714D44252D1F780A089C5DB245CB15AE14779DF0D36678DA40D942
 ```
 
 ```bash
-apksigner verify --print-certs Lumen-0.97.0.apk
+apksigner verify --print-certs Lumen-0.98.0.apk
 # 证书 SHA-256 应为 c1b188500af0f966cfebec1c58de8908c8cccc4b3b6a65250fab02d43bd60a37
 ```
 
