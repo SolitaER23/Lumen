@@ -17,6 +17,10 @@ jobs:
           java-version: '17'
 
       - uses: android-actions/setup-android@v3
+        with:
+          # 默认 packages 含已从 SDK 仓库移除的 "tools"，会让 sdkmanager 直接退出 1。
+          # 只装 platform-tools；platforms/build-tools 由 AGP 在构建时按需下载。
+          packages: 'platform-tools'
 
       - uses: gradle/actions/setup-gradle@v4
 

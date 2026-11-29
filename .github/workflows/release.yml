@@ -18,6 +18,9 @@ jobs:
           java-version: '17'
 
       - uses: android-actions/setup-android@v3
+        with:
+          # 默认 packages 含已移除的 "tools"；sdkmanager 会直接失败。
+          packages: 'platform-tools'
 
       - name: Restore release keystore
         env:
