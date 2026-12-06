@@ -1419,6 +1419,10 @@ private fun App() {
                                     playback.tick()
                                 }
                             },
+                            // 「一键下载」：整张专辑（所有碟）入队，已下载/已在队列的曲目由集合去重
+                            onDownloadAll = { list ->
+                                Downloads.downloadTracks(ctx, list, client)
+                            },
                             onPlay = { start ->
                                 val list = albumTracksCache[album.id].orEmpty()
                                 if (list.isNotEmpty()) {

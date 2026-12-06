@@ -154,6 +154,62 @@ object Downloads {
         return created
     }
 
+    /**
+     * 用户主动「下载整张专辑」：把 [tracks] 里还没有音频的曲目全部入队。
+     *
+     * 与 [autoDownload] 的差别只有跳过规则（见 [DownloadLogic.shouldSkipManual]）：
+     * 失败过的曲目会重试一次，等待 Wi-Fi 的曲目会重新查一次网络。
+     * 已下载 / 正在下载的曲目跳过，所以重复点击是幂等的。
+     *
+     * 入队是同步完成的（持锁改内存 + 一次落盘），真正的下载仍由 [MAX_PARALLEL] 路并发跑，
+     * 不会因为专辑有 20 首就同时开 20 个连接。
+     *
+     * @return 本次新建或重新排队的曲目数；0 表示没有需要下载的曲目。
+     */
+    fun downloadTracks(ctx: Context, tracks: List<Track>, client: SubsonicClient): Int {
+        init(ctx)
+        if (tracks.isEmpty()) return 0
+        val currentScope = scope(ctx)
+        // 与自动下载一致：新记录记下当时的存储根，换目录不会让旧下载失联
+        val newStorage = DownloadSettings.newStorage(ctx)
+        val now = System.currentTimeMillis()
+        val toStart = ArrayList<String>(tracks.size)
+        synchronized(lock) {
+            tracks.forEach { track ->
+                if (track.id.isBlank()) return@forEach
+                val key = DownloadLogic.keyOf(currentScope, track.id)
+                val existing = map[key]
+                if (DownloadLogic.shouldSkipManual(existing)) return@forEach
+                map[key] = (existing ?: DownloadEntry(
+                    key = key,
+                    trackId = track.id,
+                    storage = newStorage,
+                    createdAt = now,
+                )).copy(
+                    scope = currentScope,
+                    albumId = track.albumId.ifBlank { existing?.albumId.orEmpty() },
+                    title = track.title,
+                    artist = track.artist,
+                    album = track.album,
+                    suffix = track.suffix,
+                    seconds = track.seconds,
+                    state = DownloadState.QUEUED,
+                    phase = if (existing?.hasAudio == true) DownloadPhase.COVER else DownloadPhase.AUDIO,
+                    errorCode = "",
+                    errorDetail = "",
+                    updatedAt = now,
+                )
+                toStart += key
+            }
+            if (toStart.isNotEmpty()) publishLocked()
+        }
+        if (toStart.isEmpty()) return 0
+        persistAsync()
+        // 先全部入队再启动：中途失败也会保留「排在后面的还没开始」这个状态
+        toStart.forEach { startDownload(ctx, it, client) }
+        return toStart.size
+    }
+
     /** 用户点「重试」：失败/缺资源的记录重新排队，已下载的字节继续复用。 */
     fun retry(ctx: Context, entry: DownloadEntry, client: SubsonicClient) {
         init(ctx)

@@ -135,6 +135,35 @@ class DownloadLogicTest {
         )
     }
 
+    @Test
+    fun manualDownloadIsIdempotentButRetriesFailures() {
+        assertFalse("没有记录 → 入队", DownloadLogic.shouldSkipManual(null))
+        assertTrue(
+            "正在下载 → 跳过（重复点「下载整张专辑」不会重复入队）",
+            DownloadLogic.shouldSkipManual(entry(state = DownloadState.DOWNLOADING)),
+        )
+        assertTrue(
+            "已完成且有音频 → 跳过",
+            DownloadLogic.shouldSkipManual(entry(state = DownloadState.COMPLETED, hasAudio = true)),
+        )
+        assertFalse(
+            "失败 → 主动操作时重试（自动下载才不重试）",
+            DownloadLogic.shouldSkipManual(entry(state = DownloadState.FAILED)),
+        )
+        assertFalse(
+            "等待 Wi-Fi → 重新查一次网络",
+            DownloadLogic.shouldSkipManual(
+                entry(state = DownloadState.QUEUED, errorCode = DownloadLogic.ERR_WAITING_WIFI),
+            ),
+        )
+        assertFalse(
+            "完成但音频被移除 → 补回音频",
+            DownloadLogic.shouldSkipManual(
+                entry(state = DownloadState.COMPLETED, hasAudio = false, hasCover = true),
+            ),
+        )
+    }
+
     private fun entry(
         state: DownloadState = DownloadState.QUEUED,
         phase: DownloadPhase = DownloadPhase.AUDIO,

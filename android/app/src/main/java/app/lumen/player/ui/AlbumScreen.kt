@@ -1,6 +1,11 @@
 package app.lumen.player.ui
 
 import app.lumen.player.util.L10n
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +30,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -44,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import app.lumen.player.data.Album
 import app.lumen.player.data.Track
 import app.lumen.player.data.absoluteStart
@@ -89,6 +96,13 @@ fun AlbumScreen(
     onShuffle: () -> Unit,
     /** 「继续播放」：从本专辑第 [startIndex] 首、第 [positionMs] 毫秒起播 */
     onContinue: (startIndex: Int, positionMs: Long) -> Unit = { _, _ -> },
+    /**
+     * 「一键下载」：把本专辑**全部**曲目（所有碟，不只是当前碟）加入下载队列。
+     * 已在下载/已下载的曲目由调用方去重。
+     *
+     * @return 本次真正新建或重新排队的曲目数；0 表示没有需要下载的曲目。
+     */
+    onDownloadAll: (List<Track>) -> Int = { _ -> 0 },
 ) {
     androidx.activity.compose.BackHandler { onBack() }
     val scheme = MaterialTheme.colorScheme
@@ -116,6 +130,20 @@ fun AlbumScreen(
         ?.let { resumeStartMs(resumePositionMs, tracks[it].seconds) }
         ?: 0L
 
+    // 「一键下载」的状态完全由下载快照推导，页面自己不缓存进度：
+    // - 全部曲目都有音频 → 顶栏按钮变成「已全部下载」并禁用；
+    // - 有曲目在下载/排队 → 按钮内换成环形进度，但仍可点（补齐还没入队的曲目）；
+    // - 其余情况 → 普通下载图标。
+    val allDownloaded = tracks.isNotEmpty() && tracks.all { it.id in downloadedTrackIds }
+    val albumDownloading = tracks.any { it.id in downloadingTrackIds }
+    var downloadHint by rememberSaveable(album.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(downloadHint) {
+        if (downloadHint != null) {
+            delay(3200)
+            downloadHint = null
+        }
+    }
+
     // 列表增删/移动统一走 M3 动效规格（效果 = 淡入淡出；位置 = 空间 spring）
     val fastEffects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
     val placementSpec = MaterialTheme.motionScheme.defaultSpatialSpec<androidx.compose.ui.unit.IntOffset>()
@@ -129,6 +157,44 @@ fun AlbumScreen(
             LumenTopBar(
                 title = album.name,
                 onBack = onBack,
+                actions = {
+                    // 曲目还没拉到时不给入口：否则「下载 0 首」会让人以为功能坏了
+                    if (tracks.isNotEmpty()) {
+                        IconButton(
+                            enabled = !allDownloaded,
+                            onClick = {
+                                haptics.confirm()
+                                val added = onDownloadAll(tracks)
+                                downloadHint = if (added > 0) {
+                                    L10n.tf(
+                                        "已加入下载队列 · ${added} 首",
+                                        "Added to download queue · ${added} tracks",
+                                    )
+                                } else {
+                                    L10n.t("没有需要下载的曲目")
+                                }
+                            },
+                        ) {
+                            when {
+                                allDownloaded -> Icon(
+                                    YoinSymbols.DownloadDone,
+                                    contentDescription = L10n.t("已全部下载"),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                                albumDownloading -> CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                else -> Icon(
+                                    YoinSymbols.Download,
+                                    contentDescription = L10n.t("下载整张专辑"),
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                    }
+                },
             )
         },
     ) { inner ->
@@ -218,6 +284,25 @@ fun AlbumScreen(
                         Spacer(Modifier.width(LumenSizes.xs))
                         Text(L10n.t("随机"), style = MaterialTheme.typography.titleSmall)
                     }
+                }
+            }
+            item {
+                // 只在点了「下载整张专辑」后短暂出现，3.2 秒自动收起；
+                // 常驻时高度为 0，不影响播放/随机这一行与列表的对齐
+                AnimatedVisibility(
+                    visible = downloadHint != null,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
+                    Text(
+                        downloadHint.orEmpty(),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.primary,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = LumenSizes.l, vertical = LumenSizes.xxs),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
                 }
             }
             if (resumeIndex >= 0) {

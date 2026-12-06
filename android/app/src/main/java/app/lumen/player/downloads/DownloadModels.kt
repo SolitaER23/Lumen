@@ -147,6 +147,21 @@ object DownloadLogic {
         else -> false
     }
 
+    /**
+     * 用户主动点「下载整张专辑」时是否跳过该曲目。
+     *
+     * 与 [shouldSkipAuto] 的差别只在失败项：自动下载不重试（坏服务端会每首歌都打一次），
+     * 主动操作则重试一次并把已写的 .part 续传用上。
+     * 「等待 Wi-Fi」不算跳过——重新入队等于让 [Downloads.startDownload] 再查一次网络。
+     */
+    fun shouldSkipManual(existing: DownloadEntry?): Boolean = when {
+        existing == null -> false
+        existing.waitingForWifi -> false
+        existing.active -> true
+        existing.state == DownloadState.COMPLETED && existing.hasAudio -> true
+        else -> false
+    }
+
     /** 状态栏文案的稳定键（UI 再本地化）。 */
     fun statusKey(entry: DownloadEntry): String = when {
         entry.waitingForWifi -> "waiting_wifi"
