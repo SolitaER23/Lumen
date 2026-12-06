@@ -4,10 +4,10 @@
 
 | 项目 | 值 |
 | --- | --- |
-| 版本 | `0.98.0` / `versionCode 238` |
-| APK | `Lumen-0.98.0.apk` |
-| 文件大小 | `3,312,855` 字节（约 3.2 MiB） |
-| SHA-256 | `8B2434342B714D44252D1F780A089C5DB245CB15AE14779DF0D36678DA40D942` |
+| 版本 | `0.99.0` / `versionCode 239` |
+| APK | `Lumen-0.99.0.apk` |
+| 文件大小 | `3,313,175` 字节（约 3.2 MiB） |
+| SHA-256 | `C978E9647418FE3A3DA45A017D5072DD53E37894EC867416EF99A7D650C0C18B` |
 | 签名证书 DN | `CN=Lumen, OU=Release, O=Lumen, L=Shanghai, ST=Shanghai, C=CN` |
 | 证书 SHA-256 | `c1b188500af0f966cfebec1c58de8908c8cccc4b3b6a65250fab02d43bd60a37` |
 | 最低系统 | Android 8.0（API 26） |
@@ -19,6 +19,22 @@
 
 > 0.51.0 将编译 / 目标 SDK 升到 Android 17（API 37），并全量升级依赖；相比 0.50.5（11.7 MB），
 > 包体增大到约 13.1 MiB。签名证书未变，可从 0.50.x 直接覆盖安装并保留本机数据。
+
+### 0.99.0 验证（2026-12-06）
+
+本版只新增「一键下载」，播放链路未改，验证重点是「一键下载真的入队、重复点不重复下载、覆盖升级不丢数据」：
+
+| 项 | 结果 | 关键记录 |
+| --- | --- | --- |
+| `assembleRelease`（正式 keystore + R8 + lint vital） | ✅ 通过 | 55 s，产物 3,313,175 字节 |
+| `apksigner verify` | ✅ 证书与上表一致 | DN 与 SHA-256 均未变 |
+| `aapt2 dump badging` | ✅ | `versionName 0.99.0` / `versionCode 239` / `targetSdk 37` / `arm64-v8a` |
+| 覆盖安装 0.98.0(238) → 0.99.0(239) | ✅ 同签名升级 | `firstInstallTime` 保留（2026-11-24 00:40:57），账号、481 首下载与播放进度未丢 |
+| 一键下载（风花雪月，4 首未下载） | ✅ | 点顶栏按钮 → 「已加入下载队列 · 4 首」→ 4 首依次变「已下载」→ 按钮转「已全部下载」并禁用；下载管理 477 → 481 首 |
+| 幂等与缺资源重试 | ✅ | 全部下载完成后按钮禁用、再点不新增任务；下载管理移除一首音频后专辑页按钮恢复可点，重试后回到 481 首 |
+| 单测 | ✅ | 89 个 JVM 用例（DownloadLogicTest 8 个，新增 `shouldSkipManual`） |
+| 冷启动 / 崩溃 | ✅ | `logcat`、dropbox 无崩溃或 ANR |
+| 应用内「更新日志」 | ✅ | APK 内 `assets/CHANGELOG.md` 顶部为 `[0.99.0]` |
 
 ### 0.98.0 验证（2026-11-29）
 
@@ -83,12 +99,12 @@
 校验示例：
 
 ```bash
-sha256sum Lumen-0.98.0.apk
-# 应输出 8B2434342B714D44252D1F780A089C5DB245CB15AE14779DF0D36678DA40D942
+sha256sum Lumen-0.99.0.apk
+# 应输出 C978E9647418FE3A3DA45A017D5072DD53E37894EC867416EF99A7D650C0C18B
 ```
 
 ```bash
-apksigner verify --print-certs Lumen-0.98.0.apk
+apksigner verify --print-certs Lumen-0.99.0.apk
 # 证书 SHA-256 应为 c1b188500af0f966cfebec1c58de8908c8cccc4b3b6a65250fab02d43bd60a37
 ```
 
