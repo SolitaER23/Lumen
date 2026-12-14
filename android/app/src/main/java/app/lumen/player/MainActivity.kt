@@ -146,6 +146,7 @@ import app.lumen.player.ui.PlayingScreen
 import app.lumen.player.ui.QueueScreen
 import app.lumen.player.ui.SettingsScreen
 import app.lumen.player.ui.SettingsRoute
+import app.lumen.player.ui.AppScreenContent
 import app.lumen.player.ui.pageTransitionSpec
 import app.lumen.player.ui.schemeFromCover
 import com.gpo.yoin.symbols.YoinSymbols
@@ -996,270 +997,84 @@ private fun App() {
             navigate(NavKey(5, null))
         }
     }
-
     val screenContent: @Composable (NavKey) -> Unit = { key ->
-                saveableStates.SaveableStateProvider(stateKeyOf(key)) {
-                when {
-                    key.screen == 9 -> LicensesScreen(onBack = { goBack() })
-                    key.screen == 7 -> app.lumen.player.ui.StatsScreen(
-                        initial = app.lumen.player.data.StatsStore.load(ctx),
-                        onBack = { goBack() },
-                    )
-                    key.screen == 6 -> SearchScreen(
-                        client = client,
-                        coverUrl = { client.coverUrl(it) },
-                        onBack = { goBack() },
-                        onOpenAlbum = { al -> navigate(NavKey(1, al)) },
-                        onOpenArtist = onOpenArtistFromSearch,
-                        onPlayTrack = { list, idx ->
-                            playback.play(list, idx, L10n.tf("搜索", "Search"))
-                        },
-                    )
-                    key.screen == 5 -> selectedArtist?.let { a ->
-                        // nonce 变化时重建整页，确保"每次前向进入"都从首屏动画开始；
-                        // 返回专辑页/播放页时 nonce 不变，保存的入场状态会恢复。
-                        key(a.id, artistEntryNonce.intValue) {
-                            ArtistScreen(
-                                client = client,
-                                artist = a,
-                                entryNonce = artistEntryNonce.intValue,
-                                coverUrl = { client.coverUrl(it) },
-                                onBack = { goBack() },
-                                onOpenAlbum = { al -> navigate(NavKey(1, al)) },
-                            )
-                        }
-                    }
-                    key.screen == 13 -> app.lumen.player.ui.TermsScreen(
-                        onBack = { goBack() },
-                    )
-                    key.screen == 12 -> app.lumen.player.ui.PrivacyScreen(
-                        onBack = { goBack() },
-                    )
-                    key.screen == 11 -> app.lumen.player.ui.ChangelogScreen(
-                        onBack = { goBack() },
-                    )
-                    key.screen == 3 -> SettingsRoute(
-                        cfg = cfg,
-                        accounts = accounts,
-                        activeAccountId = activeAccountId,
-                        downloadCount = downloadCount,
-                        downloadBytes = downloadBytes,
-                        paletteStatus = paletteStatus,
-                        langMode = langMode,
-                        currentTrack = current,
-                        onSwitchAccount = { switchAccount(it) },
-                        onAddAccount = { base, user, password -> addAccount(base, user, password) },
-                        onRemoveAccount = { removeAccount(it) },
-                        onOpenLicenses = { navigate(NavKey(9, null)) },
-                        onClearLocalData = { clearLocalData() },
-                        onOpenGuide = { showOnboarding = true },
-                        onOpenChangelog = { navigate(NavKey(11, null)) },
-                        onOpenPrivacy = { navigate(NavKey(12, null)) },
-                        onOpenTerms = { navigate(NavKey(13, null)) },
-                        onOpenDownloads = { navigate(NavKey(15, null)) },
-                        onLangMode = { mode ->
-                            app.lumen.player.util.L10n.setMode(ctx, mode)
-                            langMode = mode
-                        },
-                        onBack = { goBack() },
-                        onLogout = {
-                            // 登出 = 断开当前连接：停播、清队列与凭据，但保留账号列表与外观偏好
-                            runCatching { playback.stopAndClear() }
-                            app.lumen.player.data.SettingsStore.clearCredentials(ctx)
-                            libraryVm.setAlbums(emptyList())
-                            lyrics = null
-                            lyricsTrackId = null
-                            nowPlayingId = null
-                            scrobbledId = null
-                            openAlbum = null
-                            navStack.clear()
-                            screen = 0
-                            cfg = ServerConfig("", "", "")
-                            loggedIn = false
-                            libraryVm.setLoading(false)
-                            libraryVm.setError(null)
-                        },
-                    )
-                    key.screen == 15 -> DownloadsScreen(
-                        onBack = { goBack() },
-                        client = client,
-                        scope = downloadScope,
-                    )
-                    key.screen == 14 -> app.lumen.player.ui.LyricsFullscreenScreen(
-                        title = current?.title ?: "",
-                        artist = current?.artist ?: "",
-                        lyrics = lyrics,
-                        lyricsLoading = lyricsLoading,
-                        positionProvider = { playback.positionMs },
-                        durationMs = playerState.durationMs.takeIf { it > 0 }
-                            ?: ((current?.seconds ?: 0) * 1000L),
-                        playing = playerState.playIntent,
-                        onBack = { goBack() },
-                        onToggle = { playback.toggle() },
-                        onPrev = { playback.prev() },
-                        onNext = { playback.next() },
-                        onSeek = { playback.seekTo(it) },
-                        onSeekPlay = { ms ->
-                            playback.seekTo(ms)
-                            // 与播放页一致：缓冲中不要重复 play()，只有确实没在播时才启动
-                            if (!playerState.playIntent) playback.toggle()
-                        },
-                    )
-                    key.screen == 16 -> QueueScreen(
-                        queue = playerState.queue,
-                        currentIndex = playerState.index,
-                        playMode = playerState.playMode,
-                        onBack = { goBack() },
-                        onPlayAt = { playback.playAt(it) },
-                        onRemove = { playback.removeQueueItem(it) },
-                        onMove = { from, to -> playback.moveQueueItem(from, to) },
-                    )
-                    key.screen == 2 -> PlayingScreen(
-                        coverKey = playerCoverKey,
-                        albumName = current?.album?.takeIf { it.isNotBlank() } ?: (key.album?.name ?: ""),
-                        lyrics = lyrics,
-                        lyricsLoading = lyricsLoading,
-                        onOpenLyrics = { navigate(NavKey(14, openAlbum)) },
-                        onOpenQueue = { navigate(NavKey(16, openAlbum)) },
-                        playMode = playerState.playMode,
-                        onCyclePlayMode = { playback.cyclePlayMode() },
-                        coverDirection = playerState.coverDirection,
-                        onSeekPlay = { ms ->
-                            playback.seekTo(ms)
-                            // 缓冲中拖动进度条不要重复 play()；只有确实没在播时才启动
-                            if (!playerState.playIntent) playback.toggle()
-                        },
-                        track = current,
-                        coverUrl = current?.let { client.coverUrl(it.albumId, 600) } ?: "",
-                        positionMsProvider = { playback.positionMs },
-                        durationMs = playerState.durationMs.takeIf { it > 0 } ?: ((current?.seconds ?: 0) * 1000L),
-                        playing = playerState.playIntent,
-                        onBack = { goBack() },
-                        onToggle = { playback.toggle() },
-                        onPrev = { playback.prev() },
-                        onNext = { playback.next() },
-                        onSeek = { playback.seekTo(it) },
-                    )
-                    else -> if (key.album == null) {
-                        HomeScreen(
-                            client = client,
-                            albums = albums,
-                            loading = loading,
-                            error = error,
-                            coverUrl = coverOf,
-                            onOpen = onOpenAlbum,
-                            onSettings = onOpenSettings,
-                            onRetry = { scope.launch { loadAlbums(cfg) } },
-                            onSearch = onOpenSearch,
-                            onOpenArtist = onOpenArtist,
-                            // 只传「哪张专辑在播」+ 一个进度 lambda：
-                            // 位置每 250ms 推进一次，但读取发生在进度条的绘制阶段，首页不再跟着整页重组。
-                            playingAlbumId = current?.albumId,
-                            progressProvider = {
-                                val total = playback.durationMs.takeIf { d -> d > 0 }
-                                    ?: ((current?.seconds ?: 0) * 1000L)
-                                if (total > 0) playback.positionMs.toFloat() / total else null
-                            },
-                            onOpenStats = { navigate(NavKey(7, null)) },
-                            tab = homeTab,
-                            onTabChange = { homeTab = it },
-                            albumSort = albumSort,
-                            artistSort = artistSort,
-                            albumSortDesc = albumSortDesc,
-                            artistSortDesc = artistSortDesc,
-                            onSortChange = { whichTab, mode, descending ->
-                                // 先落盘再更新状态：写盘返回的是校验过的值（非法值会回退默认），
-                                // 避免菜单高亮和列表排序不一致
-                                if (whichTab == HomeSort.TAB_ARTISTS) {
-                                    artistSort = HomeSortStore.setSort(ctx, HomeSort.TAB_ARTISTS, mode, descending)
-                                    artistSortDesc = descending
-                                } else {
-                                    albumSort = HomeSortStore.setSort(ctx, HomeSort.TAB_ALBUMS, mode, descending)
-                                    albumSortDesc = descending
-                                }
-                            },
-                            cache = libraryVm.homeCache,
-                        )
-                    } else {
-                        val album = key.album
-                        val isThisAlbumCurrent = current?.albumId == album.id
-                        // 专辑页的「继续播放」：只有「不是当前队列」时才需要读存档
-                        // （当前专辑的暂停/继续由主按钮负责）。读盘放 IO，不在组合阶段碰磁盘。
-                        var albumResume by remember(album.id) {
-                            mutableStateOf<app.lumen.player.data.AlbumResumeStore.Resume?>(null)
-                        }
-                        LaunchedEffect(album.id, isThisAlbumCurrent) {
-                            albumResume = if (isThisAlbumCurrent) null
-                            else withContext(Dispatchers.IO) {
-                                app.lumen.player.data.AlbumResumeStore.get(ctx, album.id)
-                            }
-                        }
-                        val albumTracks = libraryVm.albumTracks[album.id]
-                        if (albumTracks == null) {
-                            LaunchedEffect(album.id) {
-                                libraryVm.loadAlbumTracks(album.id, client) { e ->
-                                    android.util.Log.e("LumenAlbum", "album=${album.id} fetch failed", e)
-                                    libraryVm.setError(e.message)
-                                }
-                            }
-                        }
-                        AlbumScreen(
-                            album = album,
-                            tracks = libraryVm.albumTracks[album.id].orEmpty(),
-                            downloadedTrackIds = downloadedTrackIds,
-                            downloadingTrackIds = downloadingTrackIds,
-                            coverUrl = client.coverUrl(album.coverId),
-                            currentTrackId = current?.id,
-                            // 按钮状态完全由播放器推导：playing 来自 ExoPlayer 回调，
-                            // 专辑归属用当前曲目的 albumId（搜索队列里播本专辑曲目也算）
-                            isPlaying = playerState.playIntent,
-                            isCurrentAlbum = isThisAlbumCurrent,
-                            resumeTrackId = albumResume?.trackId,
-                            resumePositionMs = albumResume?.positionMs ?: 0L,
-                            onBack = { goBack() },
-                            onToggle = { playback.toggle() },
-                            onContinue = { start, pos ->
-                                val list = libraryVm.albumTracks[album.id].orEmpty()
-                                if (list.isNotEmpty()) {
-                                    playback.play(list, start, album.id, startPositionMs = pos)
-                                    playback.tick()
-                                }
-                            },
-                            onShuffle = {
-                                val list = libraryVm.albumTracks[album.id].orEmpty()
-                                if (list.isNotEmpty()) {
-                                    playback.playShuffled(list, album.id)
-                                    playback.tick()
-                                }
-                            },
-                            // 「一键下载」：整张专辑（所有碟）入队，已下载/已在队列的曲目由集合去重
-                            onDownloadAll = { list ->
-                                Downloads.downloadTracks(ctx, list, client)
-                            },
-                            playMode = playerState.playMode,
-                            // 曲目长按菜单
-                            onDownloadTrack = { t -> Downloads.downloadTracks(ctx, listOf(t), client) },
-                            onRemoveDownload = { t ->
-                                Downloads.entries.value.firstOrNull { it.scope == downloadScope && it.trackId == t.id }
-                                    ?.let { Downloads.removeEntry(ctx, it) }
-                            },
-                            onPlayNext = { t -> playback.playNext(t) },
-                            onAddToQueue = { t -> playback.addToQueue(t) },
-                            onOpenQueue = { navigate(NavKey(16, null)) },
-                            onOpenAlbum = { id ->
-                                albums.firstOrNull { it.id == id }?.let { navigate(NavKey(1, it)) }
-                            },
-                            onPlay = { start ->
-                                val list = libraryVm.albumTracks[album.id].orEmpty()
-                                if (list.isNotEmpty()) {
-                                    playback.play(list, start, album.id)
-                                    playback.tick()
-                                }
-                            },
-                        )
-                    }
+        AppScreenContent(
+            key = key,
+            saveableStates = saveableStates,
+            stateKeyOf = { stateKeyOf(it) },
+            client = client,
+            playback = playback,
+            playerState = playerState,
+            libraryVm = libraryVm,
+            cfg = cfg,
+            accounts = accounts,
+            activeAccountId = activeAccountId,
+            downloadScope = downloadScope,
+            downloadedTrackIds = downloadedTrackIds,
+            downloadingTrackIds = downloadingTrackIds,
+            downloadCount = downloadCount,
+            downloadBytes = downloadBytes,
+            paletteStatus = paletteStatus,
+            langMode = langMode,
+            lyrics = lyrics,
+            lyricsLoading = lyricsLoading,
+            playerCoverKey = playerCoverKey,
+            openAlbum = openAlbum,
+            albums = albums,
+            loading = loading,
+            error = error,
+            coverOf = coverOf,
+            selectedArtist = selectedArtist,
+            artistEntryNonce = artistEntryNonce.intValue,
+            homeTab = homeTab,
+            albumSort = albumSort,
+            artistSort = artistSort,
+            albumSortDesc = albumSortDesc,
+            artistSortDesc = artistSortDesc,
+            navigate = { navigate(it) },
+            goBack = { goBack() },
+            onOpenArtist = onOpenArtist,
+            onOpenArtistFromSearch = onOpenArtistFromSearch,
+            onHomeTabChange = { homeTab = it },
+            onSortChange = { whichTab, mode, descending ->
+                // 先落盘再更新状态：写盘返回的是校验过的值（非法值会回退默认），
+                // 避免菜单高亮和列表排序不一致
+                if (whichTab == HomeSort.TAB_ARTISTS) {
+                    artistSort = HomeSortStore.setSort(ctx, HomeSort.TAB_ARTISTS, mode, descending)
+                    artistSortDesc = descending
+                } else {
+                    albumSort = HomeSortStore.setSort(ctx, HomeSort.TAB_ALBUMS, mode, descending)
+                    albumSortDesc = descending
                 }
-                }
+            },
+            onSwitchAccount = { switchAccount(it) },
+            onAddAccount = { base, user, password -> addAccount(base, user, password) },
+            onRemoveAccount = { removeAccount(it) },
+            onClearLocalData = { clearLocalData() },
+            onOpenGuide = { showOnboarding = true },
+            onLangModeChange = { mode ->
+                app.lumen.player.util.L10n.setMode(ctx, mode)
+                langMode = mode
+            },
+            onLogout = {
+                // 登出 = 断开当前连接：停播、清队列与凭据，但保留账号列表与外观偏好
+                runCatching { playback.stopAndClear() }
+                app.lumen.player.data.SettingsStore.clearCredentials(ctx)
+                libraryVm.setAlbums(emptyList())
+                lyrics = null
+                lyricsTrackId = null
+                nowPlayingId = null
+                scrobbledId = null
+                openAlbum = null
+                navStack.clear()
+                screen = 0
+                cfg = ServerConfig("", "", "")
+                loggedIn = false
+                libraryVm.setLoading(false)
+                libraryVm.setError(null)
+            },
+            onRetryAlbums = { scope.launch { loadAlbums(cfg) } },
+        )
     }
 
     app.lumen.player.ui.LumenTheme(colorScheme = animatedScheme, hapticsEnabled = hapticsOn) {
