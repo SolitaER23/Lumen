@@ -49,10 +49,10 @@ cd android
 | 阶段 | 项数 | 已完成 | 状态 |
 | --- | --- | --- | --- |
 | P0 体验与存储 | 6 | 5 | 🔄 进行中 |
-| P1 架构与工程 | 7 | 1 | 🔄 进行中 |
+| P1 架构与工程 | 7 | 2 | 🔄 进行中 |
 | P2 功能补齐 | 6 | 0 | ⏳ 未开始 |
 | P3 规模化与平台 | 7 | 0 | ⏳ 未开始 |
-| **合计** | **26** | **6** | |
+| **合计** | **26** | **7** | |
 
 ---
 
@@ -202,9 +202,16 @@ Settings → Secrets and variables → Actions 添加 `LUMEN_KEYSTORE_BASE64`、
 
 ### P1-2 导航状态持久化 + 进程死亡恢复（A）
 
-- [ ] `navStack` 写入 `SavedStateHandle`，进程被杀后恢复原页面
-- [ ] 评估迁 Navigation 3（`NavKey` 已是雏形），先做最小落盘
-- [ ] 单测：入栈/出栈/恢复 的栈行为
+- [x] `navStack` 写入 `SavedStateHandle`，进程被杀后恢复原页面
+- [x] 评估迁 Navigation 3（`NavKey` 已是雏形），先做最小落盘
+- [x] 单测：入栈/出栈/恢复 的栈行为
+
+**实现备注（5eece4c）**：用 `rememberSaveable`（SavedStateRegistry，等于 Activity saved state，不落磁盘）
+保存 screen / openAlbum / selectedArtist / navStack；`NavState.kt` 用 kotlinx.serialization JSON 编解码，
+`pushNavStack` / `popNavStack` 纯函数被 navigate/performBack 使用；SideEffect 只在页面/上下文/栈长度变化时写回。
+真机（Pixel 10a，release）：开启「不保留活动」→ 专辑页按 Home（Activity 销毁）→ 重开恢复在专辑页；
+按返回回到首页；随后关闭该选项；无崩溃/ANR。
+Navigation 3 评估：现有 NavKey + 手写栈已够用，迁移收益主要是深链/多返回栈，列为后续（不在本项范围）。
 
 **依据**：手写 `navStack`（`MutableList`）只在内存，杀进程后回首页
 **验收**：开发者选项「不保留活动」下，从专辑页返回仍能回到首页对应位置
@@ -404,3 +411,4 @@ Settings → Secrets and variables → Actions 添加 `LUMEN_KEYSTORE_BASE64`、
 | 4 | P0-4 下载落盘治理 | 2026-12-14 | 未发布 | `014992a` | 进度补丁 85 B vs 全量 208 KB；跑下载中强杀重启后恢复 |
 | 5 | P0-5 公网强制 HTTPS | 2026-12-14 | 未发布 | `f8cfa3b` | 登录页按地址确认 + normalizeBase；IPv6/端口单测；登录页 UI 待人工走查 |
 | 6 | P1-1 状态外提 | 2026-12-14 | 未发布 | `3002403`…`bda7706` | Download/Library/Player/Appearance VM + SettingsRoute + AuthRoutes + PageTransitions + AppScreens；MainActivity 约 1524 → 1191 行；行数目标调整见 P1-1 备注 |
+| 7 | P1-2 导航状态持久化 | 2026-12-14 | 未发布 | `5eece4c` | NavSnapshot JSON + rememberSaveable；「不保留活动」下专辑页恢复、返回回首页；NavStateTest 4 个 |
