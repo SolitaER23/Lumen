@@ -247,7 +247,10 @@ object Downloads {
         val targets = synchronized(lock) {
             map.values.filter {
                 it.scope == currentScope &&
-                    (it.state == DownloadState.FAILED || it.waitingForWifi || it.incomplete)
+                    (
+                        (it.state == DownloadState.FAILED && !it.abandoned) ||
+                            it.waitingForWifi || it.incomplete
+                        )
             }.map { it.key }
         }
         targets.forEach { key ->
@@ -262,6 +265,29 @@ object Downloads {
             startDownload(ctx, key, client)
         }
         if (targets.isNotEmpty()) persistAsync()
+    }
+
+    /**
+     * 按下载配额清理：当前账号占用超过 [DownloadSettings.quotaBytes] 时，按「最久未听」移除下载。
+     * 只删除已完成且有音频的条目；正在下载/等待网络/音频已移除的不动；不会自动调用（由界面按钮触发）。
+     *
+     * @return 被移除的条目数；0 表示未超限或无内容可删。
+     */
+    fun trimToQuota(ctx: Context): Int {
+        init(ctx)
+        val quota = DownloadSettings.quotaBytes(ctx)
+        if (quota <= 0L) return 0
+        val currentScope = scope(ctx)
+        val heard = app.lumen.player.data.AlbumResumeStore.lastListenedAt(ctx)
+        val snapshot = synchronized(lock) { map.values.toList() }
+        val keys = DownloadLogic.planTrim(snapshot, currentScope, quota, heard)
+        var removed = 0
+        keys.forEach { key ->
+            val entry = synchronized(lock) { map[key] } ?: return@forEach
+            removeEntry(ctx, entry)
+            removed++
+        }
+        return removed
     }
 
     /** 冷启动/登录后恢复排队中的任务。 */
@@ -457,7 +483,13 @@ object Downloads {
                 // SAF 落盘是"复制 .part → 正式文件"：若进程在复制中被杀，正式文件可能是半截。
                 // 记录仍是 hasAudio=false，这里先清掉残留再重下，避免把半截音频当成完整文件。
                 DownloadStorage.deleteResource(ctx, entry.storage, key, DownloadStorage.AUDIO)
-                downloadAudio(ctx, key, client, entry)
+                try {
+                    downloadAudio(ctx, key, client, entry)
+                } catch (e: IncompleteBodyException) {
+                    // 大小校验不一致（Content-Length/Content-Range 与实际写入不符）：丢掉半成品自动重下一次
+                    DownloadStorage.deleteResource(ctx, entry.storage, key, DownloadStorage.AUDIO_PART)
+                    downloadAudio(ctx, key, client, entry)
+                }
             }
             entry = current(key) ?: return
             if (!entry.hasCover) {
@@ -480,6 +512,7 @@ object Downloads {
                     bytesDownloaded = total,
                     errorCode = "",
                     errorDetail = "",
+                    failCount = 0,
                     updatedAt = System.currentTimeMillis(),
                 )
             }
@@ -579,7 +612,7 @@ object Downloads {
                     }
                 }
             }
-            if (total > 0L && written != total) throw IOException("incomplete body")
+            if (total > 0L && written != total) throw IncompleteBodyException()
             if (!DownloadStorage.finalizeResource(
                     ctx,
                     storage,
@@ -711,15 +744,23 @@ object Downloads {
 
     private fun fail(key: String, e: Exception) {
         val (code, detail) = classify(e)
+        var attempts = 0
         mutate(key) {
+            val (next, abandon) = DownloadLogic.afterFailure(it.failCount)
+            attempts = next
             it.copy(
                 state = DownloadState.FAILED,
-                errorCode = code,
+                // 连续失败达到上限：标记「已放弃」（errorCode=abandoned），不再被自动/全部重试带起
+                errorCode = if (abandon) DownloadLogic.ERR_ABANDONED else code,
                 errorDetail = detail,
+                failCount = next,
                 updatedAt = System.currentTimeMillis(),
             )
         }
-        Logx.w("LumenDownloads", "download failed key=" + DownloadLogic.dirName(key) + " code=" + code)
+        Logx.w(
+            "LumenDownloads",
+            "download failed key=" + DownloadLogic.dirName(key) + " code=" + code + " attempts=" + attempts,
+        )
     }
 
     private fun classify(e: Exception): Pair<String, String> = when (e) {
@@ -831,6 +872,8 @@ object Downloads {
                 !cm.isActiveNetworkMetered
         }.getOrDefault(true)
     }
+
+    private class IncompleteBodyException : IOException("incomplete body")
 
     private class NoSpaceException : IOException("not enough space")
 

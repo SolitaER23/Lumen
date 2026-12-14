@@ -59,6 +59,22 @@ object AlbumResumeStore {
         if (raw.isNullOrBlank()) JSONObject() else JSONObject(raw)
     }.getOrDefault(JSONObject())
 
+    /**
+     * 各专辑最后一次收听时间（epoch 毫秒）。下载配额「按最久未听清理」用它排序；
+     * 没有记录的专辑（从没听过）不会出现在结果里。
+     */
+    fun lastListenedAt(ctx: Context): Map<String, Long> {
+        val obj = read(ctx)
+        val out = HashMap<String, Long>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val u = obj.optJSONObject(k)?.optLong("u") ?: 0L
+            if (u > 0L) out[k] = u
+        }
+        return out
+    }
+
     private fun write(ctx: Context, map: JSONObject) {
         ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_ENTRIES, map.toString())

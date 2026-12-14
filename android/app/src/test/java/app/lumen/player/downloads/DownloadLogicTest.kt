@@ -231,6 +231,74 @@ class DownloadLogicTest {
     }
 
     @Test
+    fun abandonAfterThreeConsecutiveFailures() {
+        assertEquals(1 to false, DownloadLogic.afterFailure(0))
+        assertEquals(2 to false, DownloadLogic.afterFailure(1))
+        assertEquals(3 to true, DownloadLogic.afterFailure(2))
+        assertEquals(4 to true, DownloadLogic.afterFailure(3))
+        val abandoned = entry(state = DownloadState.FAILED, errorCode = DownloadLogic.ERR_ABANDONED)
+        assertTrue(abandoned.abandoned)
+        assertEquals("abandoned", DownloadLogic.statusKey(abandoned))
+        val failed = entry(state = DownloadState.FAILED)
+        assertFalse(failed.abandoned)
+        assertEquals("failed", DownloadLogic.statusKey(failed))
+        // 已放弃不再被「全部重试」/自动流程带起；进行中的条目仍算待处理
+        assertFalse(DownloadLogic.hasPendingWork(listOf(abandoned), "scope"))
+    }
+
+    @Test
+    fun quotaTrimPrefersOldestListenedThenOldestUpdated() {
+        fun downloaded(id: String, album: String, updated: Long, audio: Long = 1000L) = DownloadEntry(
+            key = DownloadLogic.keyOf("scope", id),
+            trackId = id,
+            scope = "scope",
+            albumId = album,
+            state = DownloadState.COMPLETED,
+            hasAudio = true,
+            audioBytes = audio,
+            bytesTotal = audio,
+            bytesDownloaded = audio,
+            updatedAt = updated,
+        )
+
+        val a = downloaded("t1", "albA", 100) // 最近收听 100
+        val b = downloaded("t2", "albB", 300) // 最近收听 300
+        val c = downloaded("t3", "albC", 200) // 从没听过 → 视为最久未听
+        val active = entry(state = DownloadState.DOWNLOADING).copy(
+            key = DownloadLogic.keyOf("scope", "t4"),
+            trackId = "t4",
+            bytesDownloaded = 500,
+            audioBytes = 500,
+        )
+        val entries = listOf(a, b, c, active)
+        // 占用 3500；上限 2500 → 先删没听过的 c 即可回到 2500
+        assertEquals(
+            listOf(c.key),
+            DownloadLogic.planTrim(entries, "scope", 2500, mapOf("albA" to 100L, "albB" to 300L)),
+        )
+        // 上限 1500 → 再删收听时间最早的 a（100）→ 剩 1500
+        assertEquals(
+            listOf(c.key, a.key),
+            DownloadLogic.planTrim(entries, "scope", 1500, mapOf("albA" to 100L, "albB" to 300L)),
+        )
+        // 保护 c：上限 2500 → 删收听最早的 a
+        assertEquals(
+            listOf(a.key),
+            DownloadLogic.planTrim(
+                entries,
+                "scope",
+                2500,
+                mapOf("albA" to 100L, "albB" to 300L),
+                protect = setOf(c.key),
+            ),
+        )
+        // 0 = 不限制；未超限；其他账号 → 空
+        assertTrue(DownloadLogic.planTrim(entries, "scope", 0L).isEmpty())
+        assertTrue(DownloadLogic.planTrim(entries, "scope", 5000L).isEmpty())
+        assertTrue(DownloadLogic.planTrim(entries, "other", 2500L).isEmpty())
+    }
+
+    @Test
     fun workerPendingWorkDetection() {
         // 排队 / 下载中 / 等待 Wi-Fi 都算「还有待处理任务」
         assertTrue(DownloadLogic.hasPendingWork(listOf(entry(state = DownloadState.QUEUED)), "scope"))

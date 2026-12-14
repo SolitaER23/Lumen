@@ -99,6 +99,8 @@ fun DownloadsScreen(
     var pendingRemoveGroup by remember { mutableStateOf<DownloadGroup?>(null) }
     var wifiOnly by remember { mutableStateOf(DownloadSettings.wifiOnly(ctx)) }
     var autoCache by remember { mutableStateOf(DownloadSettings.autoCache(ctx)) }
+    var quotaBytes by remember { mutableStateOf(DownloadSettings.quotaBytes(ctx)) }
+    var quotaDialog by remember { mutableStateOf(false) }
     val scopeRunner = androidx.compose.runtime.rememberCoroutineScope()
 
     val active = entries.filter { it.active }
@@ -222,6 +224,63 @@ fun DownloadsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(start = LumenSizes.xxs, end = LumenSizes.xxl),
                     )
+                }
+            }
+            item {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = LumenSizes.xxs, vertical = LumenSizes.xs),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            L10n.t("下载占用上限"),
+                            style = MaterialTheme.typography.titleSmallEmphasized,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            if (quotaBytes <= 0L) {
+                                L10n.t("不限制")
+                            } else {
+                                L10n.tf(
+                                    "当前占用 " + formatBytes(totalBytes) + "；超出后可按「最久未听」一键清理",
+                                    "Using " + formatBytes(totalBytes) + "; over the limit can be cleaned oldest-listened first",
+                                )
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(onClick = {
+                        haptics.tap()
+                        quotaDialog = true
+                    }) {
+                        Text(if (quotaBytes <= 0L) L10n.t("不限制") else gbText(quotaBytes))
+                    }
+                }
+            }
+            if (quotaBytes > 0L && totalBytes > quotaBytes) {
+                item {
+                    Column(Modifier.fillMaxWidth().padding(top = LumenSizes.xs)) {
+                        Text(
+                            L10n.tf(
+                                "已超出下载上限 " + formatBytes(totalBytes - quotaBytes) +
+                                    "（上限 " + gbText(quotaBytes) + "）",
+                                "Over the download limit by " + formatBytes(totalBytes - quotaBytes) +
+                                    " (limit " + gbText(quotaBytes) + ")",
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                        FilledTonalButton(
+                            onClick = {
+                                haptics.confirm()
+                                scopeRunner.launch(Dispatchers.IO) { Downloads.trimToQuota(ctx) }
+                            },
+                            modifier = Modifier.fillMaxWidth().height(48.dp).padding(top = LumenSizes.xs),
+                        ) {
+                            Text(L10n.t("按「最久未听」清理"), style = MaterialTheme.typography.labelLargeEmphasized)
+                        }
+                    }
                 }
             }
             item {
@@ -413,6 +472,34 @@ fun DownloadsScreen(
                     haptics.tap()
                     pendingRemoveGroup = null
                 }) { Text(L10n.t("取消")) }
+            },
+        )
+    }
+
+    if (quotaDialog) {
+        AlertDialog(
+            onDismissRequest = { quotaDialog = false },
+            title = { Text(L10n.t("下载占用上限")) },
+            text = {
+                Column {
+                    listOf(0L, 10L, 20L, 50L).forEach { gb ->
+                        val value = gb * 1024L * 1024L * 1024L
+                        TextButton(
+                            onClick = {
+                                haptics.tap()
+                                quotaBytes = value
+                                DownloadSettings.setQuotaBytes(ctx, value)
+                                quotaDialog = false
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(if (gb == 0L) L10n.t("不限制") else gbText(value))
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { quotaDialog = false }) { Text(L10n.t("取消")) }
             },
         )
     }
@@ -835,6 +922,10 @@ private fun statusText(entry: DownloadEntry): String {
         }
         "cover" -> L10n.t("正在保存封面")
         "lyrics" -> L10n.t("正在保存歌词")
+        "abandoned" -> L10n.tf(
+            "已放弃（连续失败 " + entry.failCount + " 次）",
+            "Gave up after " + entry.failCount + " failures",
+        )
         "failed" -> L10n.t("下载失败")
         "audio_removed" -> L10n.t("音频已移除")
         else -> L10n.t("已下载")
@@ -851,8 +942,12 @@ private fun errorText(entry: DownloadEntry): String? = when (entry.errorCode) {
         "Server returned " + entry.errorDetail,
     )
     DownloadLogic.ERR_SERVER -> entry.errorDetail.ifBlank { L10n.t("下载失败") }
+    DownloadLogic.ERR_ABANDONED -> L10n.t("连续失败 " + entry.failCount + " 次，已不再自动重试")
     else -> entry.errorDetail.ifBlank { L10n.t("下载失败") }
 }
+
+private fun gbText(bytes: Long): String =
+    String.format(java.util.Locale.ROOT, "%.1f GB", bytes / 1024.0 / 1024.0 / 1024.0)
 
 private fun formatBytes(bytes: Long): String {
     if (bytes <= 0L) return "0 KB"

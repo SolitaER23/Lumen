@@ -117,6 +117,7 @@ object DownloadStore {
                     put("hasLyrics", e.hasLyrics)
                     put("errorCode", e.errorCode)
                     put("errorDetail", e.errorDetail)
+                    put("failCount", e.failCount)
                     put("createdAt", e.createdAt)
                     put("updatedAt", e.updatedAt)
                 },
@@ -156,6 +157,7 @@ object DownloadStore {
                 hasLyrics = o.optBoolean("hasLyrics"),
                 errorCode = o.optString("errorCode"),
                 errorDetail = o.optString("errorDetail").take(160),
+                failCount = o.optInt("failCount"),
                 createdAt = o.optLong("createdAt"),
                 updatedAt = o.optLong("updatedAt"),
             )

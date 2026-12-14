@@ -46,6 +46,8 @@ data class DownloadEntry(
     val errorCode: String = "",
     /** 已脱敏的补充信息（例如 HTTP 404），最多 160 字符。 */
     val errorDetail: String = "",
+    /** 连续失败次数（手动/自动尝试都计入；成功下载后清零；达到上限标记为「已放弃」）。 */
+    val failCount: Int = 0,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
 ) {
@@ -58,6 +60,9 @@ data class DownloadEntry(
     val downloaded: Boolean get() = state == DownloadState.COMPLETED && hasAudio
 
     val waitingForWifi: Boolean get() = errorCode == DownloadLogic.ERR_WAITING_WIFI
+
+    /** 连续失败达到上限：状态仍是 FAILED，但不再被「全部重试」/自动流程带起（单条手动重试仍可用）。 */
+    val abandoned: Boolean get() = state == DownloadState.FAILED && errorCode == DownloadLogic.ERR_ABANDONED
 
     /**
      * 实际占用：音频可能还在下载中，此时 audioBytes 为 0，但 bytesDownloaded 已经落盘；
@@ -114,6 +119,10 @@ object DownloadLogic {
     const val ERR_HTTP = "http"
     const val ERR_IO = "io"
     const val ERR_SERVER = "server"
+
+    /** 连续失败达到 [MAX_FAILURES] 次后的终态错误码（UI 显示「已放弃」）。 */
+    const val ERR_ABANDONED = "abandoned"
+    const val MAX_FAILURES = 3
 
     /** 唯一标识：账号作用域 + 曲目 id。作用域本身是哈希，不泄露服务器/用户名。 */
     fun keyOf(scope: String, trackId: String): String = scope + "|" + trackId
@@ -214,10 +223,53 @@ object DownloadLogic {
             DownloadPhase.LYRICS -> "lyrics"
             DownloadPhase.AUDIO -> "downloading"
         }
+        entry.state == DownloadState.FAILED && entry.errorCode == ERR_ABANDONED -> "abandoned"
         entry.state == DownloadState.FAILED -> "failed"
         entry.state == DownloadState.COMPLETED && !entry.hasAudio -> "audio_removed"
         entry.state == DownloadState.COMPLETED -> "done"
         else -> "queued"
+    }
+
+    /** 一次失败后的 (新 failCount, 是否达到上限并标记「已放弃」)。 */
+    fun afterFailure(failCount: Int): Pair<Int, Boolean> {
+        val next = failCount + 1
+        return next to (next >= MAX_FAILURES)
+    }
+
+    /**
+     * 下载配额裁剪规划：当前账号占用超过 [quotaBytes] 时，返回要移除的 key。
+     *
+     * - 只考虑已完成且有音频（离线可听）的条目；排队 / 下载中 / 等待网络 / 音频已移除的不动；
+     * - [protect] 里的 key（例如正在播放的队列）不动；
+     * - 按「最久未听」优先：专辑级最后一次收听时间（[lastListenedAt]，来自 AlbumResumeStore）最早的先删，
+     *   没听过的排最前（视为最久未听），同时间再按下载记录的 updatedAt / key 兜底；
+     * - `quotaBytes <= 0` 表示不限制，返回空表。
+     */
+    fun planTrim(
+        entries: List<DownloadEntry>,
+        scope: String,
+        quotaBytes: Long,
+        lastListenedAt: Map<String, Long> = emptyMap(),
+        protect: Set<String> = emptySet(),
+    ): List<String> {
+        if (quotaBytes <= 0L) return emptyList()
+        val mine = entries.filter { it.scope == scope }
+        var total = mine.sumOf { it.totalResourceBytes }
+        if (total <= quotaBytes) return emptyList()
+        val candidates = mine
+            .filter { it.downloaded && it.key !in protect }
+            .sortedWith(
+                compareBy<DownloadEntry> { lastListenedAt[it.albumId] ?: Long.MIN_VALUE }
+                    .thenBy { it.updatedAt }
+                    .thenBy { it.key },
+            )
+        val out = ArrayList<String>()
+        for (e in candidates) {
+            if (total <= quotaBytes) break
+            out += e.key
+            total -= e.totalResourceBytes
+        }
+        return out
     }
 
     private fun sha256Hex(raw: String): String = runCatching {

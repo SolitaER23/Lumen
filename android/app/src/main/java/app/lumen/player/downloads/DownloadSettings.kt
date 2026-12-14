@@ -13,6 +13,7 @@ object DownloadSettings {
     private const val PREFS = "lumen_download_settings"
     private const val KEY_WIFI_ONLY = "wifi_only"
     private const val KEY_AUTO_CACHE = "auto_cache"
+    private const val KEY_QUOTA_BYTES = "quota_bytes"
     private const val KEY_TREE_URI = "download_tree_uri"
     private const val KEY_TREE_LABEL = "download_tree_label"
 
@@ -35,6 +36,19 @@ object DownloadSettings {
     fun setAutoCache(ctx: Context, value: Boolean) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putBoolean(KEY_AUTO_CACHE, value)
+            .apply()
+    }
+
+    /**
+     * 下载占用上限（字节）。0 = 不限制（默认，保持旧行为）。
+     * 只影响提示与「按最久未听清理」的裁剪规划，不会自动删除用户已下载的曲目。
+     */
+    fun quotaBytes(ctx: Context): Long =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_QUOTA_BYTES, 0L)
+
+    fun setQuotaBytes(ctx: Context, value: Long) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong(KEY_QUOTA_BYTES, value.coerceAtLeast(0L))
             .apply()
     }
 
