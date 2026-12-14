@@ -165,6 +165,72 @@ class DownloadLogicTest {
     }
 
     @Test
+    fun persistKindSeparatesProgressFromMetadata() {
+        val base = entry(state = DownloadState.DOWNLOADING).copy(bytesDownloaded = 100, bytesTotal = 1000)
+        assertEquals(DownloadLogic.PersistKind.NONE, DownloadLogic.persistKind(base, base))
+        // 只改字节数（下载 tick）：只写进度补丁
+        assertEquals(
+            DownloadLogic.PersistKind.PROGRESS,
+            DownloadLogic.persistKind(base, base.copy(bytesDownloaded = 200)),
+        )
+        assertEquals(
+            DownloadLogic.PersistKind.PROGRESS,
+            DownloadLogic.persistKind(base, base.copy(bytesTotal = 2000)),
+        )
+        // 状态机 / 资源标记 / 错误信息：写完整元数据
+        assertEquals(
+            DownloadLogic.PersistKind.METADATA,
+            DownloadLogic.persistKind(base, base.copy(state = DownloadState.COMPLETED)),
+        )
+        assertEquals(
+            DownloadLogic.PersistKind.METADATA,
+            DownloadLogic.persistKind(base, base.copy(phase = DownloadPhase.COVER)),
+        )
+        assertEquals(
+            DownloadLogic.PersistKind.METADATA,
+            DownloadLogic.persistKind(base, base.copy(hasAudio = true)),
+        )
+        assertEquals(
+            DownloadLogic.PersistKind.METADATA,
+            DownloadLogic.persistKind(base, base.copy(errorCode = DownloadLogic.ERR_NETWORK)),
+        )
+        assertEquals(DownloadLogic.PersistKind.METADATA, DownloadLogic.persistKind(null, base))
+    }
+
+    @Test
+    fun stateTransitionsWriteMetadataProgressTicksWritePatch() {
+        // 一场下载：新建 → 开始 → 3 次进度 tick → 封面阶段 → 歌词阶段 → 完成
+        val queued = entry(state = DownloadState.QUEUED)
+        val started = entry(state = DownloadState.DOWNLOADING)
+        val tick1 = started.copy(bytesDownloaded = 100, bytesTotal = 1000)
+        val tick2 = started.copy(bytesDownloaded = 200, bytesTotal = 1000)
+        val tick3 = started.copy(bytesDownloaded = 300, bytesTotal = 1000)
+        val cover = started.copy(phase = DownloadPhase.COVER, bytesDownloaded = 300, bytesTotal = 1000)
+        val lyrics = started.copy(phase = DownloadPhase.LYRICS, bytesDownloaded = 300, bytesTotal = 1000)
+        val done = entry(
+            state = DownloadState.COMPLETED,
+            hasAudio = true,
+            hasCover = true,
+            hasLyrics = true,
+        )
+        val seq = listOf(
+            null to queued,
+            queued to started,
+            started to tick1,
+            tick1 to tick2,
+            tick2 to tick3,
+            tick3 to cover,
+            cover to lyrics,
+            lyrics to done,
+        )
+        val kinds = seq.map { (prev, next) -> DownloadLogic.persistKind(prev, next) }
+        // 5 次状态/阶段跃迁 = 5 次完整元数据写；3 次进度 tick = 3 次进度补丁写
+        assertEquals(5, kinds.count { it == DownloadLogic.PersistKind.METADATA })
+        assertEquals(3, kinds.count { it == DownloadLogic.PersistKind.PROGRESS })
+        assertEquals(0, kinds.count { it == DownloadLogic.PersistKind.NONE })
+    }
+
+    @Test
     fun autoCacheOffNeverAutoDownloads() {
         // 关闭自动缓存：没有记录 / 失败 / 等待 Wi-Fi / 音频被移除，都不自动入队或恢复
         assertEquals(DownloadLogic.AutoDecision.SKIP, DownloadLogic.autoDecision(false, null))

@@ -162,6 +162,26 @@ object DownloadLogic {
         else -> false
     }
 
+    /** 一条记录发生变化后该写哪一层盘。 */
+    enum class PersistKind { NONE, PROGRESS, METADATA }
+
+    /**
+     * 判断一次记录变化只需写进度，还是必须写完整元数据。
+     *
+     * 下载进度每 250ms 发布一次、1.5s 节流落盘；如果每次都把全部记录（几百条）重新序列化，
+     * 写放大明显。只有 [DownloadEntry.bytesDownloaded] / [DownloadEntry.bytesTotal] 变化的
+     * 写入单独走轻量进度文件，状态、阶段、资源标记等变化才写完整元数据。
+     */
+    fun persistKind(prev: DownloadEntry?, next: DownloadEntry): PersistKind {
+        if (prev == null) return PersistKind.METADATA
+        if (prev == next) return PersistKind.NONE
+        val progressOnly = prev.copy(
+            bytesDownloaded = next.bytesDownloaded,
+            bytesTotal = next.bytesTotal,
+        ) == next
+        return if (progressOnly) PersistKind.PROGRESS else PersistKind.METADATA
+    }
+
     /** 播放触发的自动下载该怎么做。 */
     enum class AutoDecision { SKIP, RESUME, ENQUEUE }
 

@@ -17,6 +17,9 @@ object DownloadStore {
     private const val PREFS = "lumen_downloads"
     private const val KEY = "entries_v2"
 
+    /** 进行中条目的进度补丁（key → d/t）；与完整元数据分开写，体积只随并发数增长。 */
+    private const val KEY_PROGRESS = "progress_v1"
+
     fun load(ctx: Context): List<DownloadEntry> = runCatching {
         val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
             ?: return emptyList()
@@ -31,7 +34,9 @@ object DownloadStore {
             } else {
                 edit.putString(KEY, encode(entries))
             }
-            // 进度更新频率较高：这里在 IO 线程调用，commit 能保证进程被杀后状态不丢
+            // 完整元数据落盘时已经包含当时的字节数，进度补丁不再需要
+            edit.remove(KEY_PROGRESS)
+            // 这里在 IO 线程调用，commit 能保证进程被杀后状态不丢
             edit.commit()
         }
     }
@@ -41,6 +46,49 @@ object DownloadStore {
             ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()
         }
     }
+
+    /**
+     * 只写进行中条目的进度补丁（bytesDownloaded / bytesTotal）。
+     * 用 apply：进度是易失的（.part 文件才是断点续传的依据），丢了最多下次启动显示旧字节数。
+     */
+    fun saveProgress(ctx: Context, entries: List<DownloadEntry>) {
+        runCatching {
+            val encoded = encodeProgress(entries)
+            val edit = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            if (encoded == null) edit.remove(KEY_PROGRESS) else edit.putString(KEY_PROGRESS, encoded)
+            edit.apply()
+        }
+    }
+
+    /** 读进度补丁；没有时返回空表。 */
+    fun loadProgress(ctx: Context): Map<String, Pair<Long, Long>> = runCatching {
+        val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_PROGRESS, null)
+            ?: return emptyMap()
+        decodeProgress(raw)
+    }.getOrDefault(emptyMap())
+
+    /** 进度补丁的编码：只包含进行中且已有字节数的条目；没有则为 null（删除补丁）。 */
+    internal fun encodeProgress(entries: List<DownloadEntry>): String? {
+        val active = entries.filter { it.active && (it.bytesDownloaded > 0L || it.bytesTotal > 0L) }
+        if (active.isEmpty()) return null
+        val obj = JSONObject()
+        active.forEach { e ->
+            obj.put(e.key, JSONObject().put("d", e.bytesDownloaded).put("t", e.bytesTotal))
+        }
+        return obj.toString()
+    }
+
+    internal fun decodeProgress(raw: String): Map<String, Pair<Long, Long>> = runCatching {
+        val obj = JSONObject(raw)
+        val out = HashMap<String, Pair<Long, Long>>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val o = obj.optJSONObject(k) ?: continue
+            out[k] = o.optLong("d", 0L) to o.optLong("t", 0L)
+        }
+        out
+    }.getOrDefault(emptyMap())
 
     internal fun encode(entries: List<DownloadEntry>): String {
         val arr = JSONArray()

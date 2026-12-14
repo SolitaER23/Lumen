@@ -48,7 +48,8 @@ object Downloads {
     private const val STORAGE_MARGIN = 24L * 1024 * 1024
     private const val UNKNOWN_SIZE_RESERVE = 64L * 1024 * 1024
     private const val PROGRESS_PUBLISH_MS = 250L
-    private const val PERSIST_EVERY_MS = 1500L
+    /** 进度单独落盘的节流间隔（完整元数据只在状态跃迁时写） */
+    private const val PERSIST_PROGRESS_EVERY_MS = 1500L
 
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val gate = Semaphore(MAX_PARALLEL)
@@ -67,7 +68,7 @@ object Downloads {
     private var initialized = false
 
     @Volatile
-    private var lastPersistAt = 0L
+    private var lastProgressPersistAt = 0L
 
     /** 当前账号的命名空间（与流缓存同一套哈希，不含服务器/用户名明文）。 */
     fun scope(ctx: Context): String = MediaCache.accountScope(ctx)
@@ -81,6 +82,9 @@ object Downloads {
             val app = ctx.applicationContext
             appContext = app
             val loaded = DownloadStore.load(app)
+            // 进度是单独的小文件：进程被杀前最后一次元数据落盘可能比进度旧，
+            // 用进度补丁把进行中条目的字节数补回最新（只增不减，避免倒退）
+            val progress = DownloadStore.loadProgress(app)
             loaded.forEach { raw ->
                 // 进程被杀时留下的「下载中」没有协程在跑，恢复为排队；.part 仍在，重试会续传
                 val value = if (raw.state == DownloadState.DOWNLOADING) {
@@ -88,7 +92,16 @@ object Downloads {
                 } else {
                     raw
                 }
-                map[value.key] = value
+                val patch = progress[value.key]
+                val merged = if (patch != null && value.active) {
+                    value.copy(
+                        bytesDownloaded = maxOf(value.bytesDownloaded, patch.first),
+                        bytesTotal = maxOf(value.bytesTotal, patch.second),
+                    )
+                } else {
+                    value
+                }
+                map[merged.key] = merged
             }
             initialized = true
             publishLocked()
@@ -722,18 +735,24 @@ object Downloads {
 
     private fun mutate(key: String, block: (DownloadEntry) -> DownloadEntry): DownloadEntry? {
         var result: DownloadEntry? = null
-        var changed = false
+        var kind = DownloadLogic.PersistKind.NONE
         synchronized(lock) {
             val current = map[key] ?: return null
             val next = block(current)
             result = next
             if (next != current) {
+                kind = DownloadLogic.persistKind(current, next)
                 map[key] = next
-                changed = true
                 publishLocked()
             }
         }
-        if (changed) persistThrottled()
+        when (kind) {
+            // 进度：只写进行中条目的字节数小文件，按 1.5s 节流
+            DownloadLogic.PersistKind.PROGRESS -> persistProgressThrottled()
+            // 元数据（排队/开始/完成/失败/资源标记…）：立即写完整记录，不再被进度节流拖住
+            DownloadLogic.PersistKind.METADATA -> persistAsync()
+            DownloadLogic.PersistKind.NONE -> Unit
+        }
         return result
     }
 
@@ -743,11 +762,19 @@ object Downloads {
         )
     }
 
-    private fun persistThrottled() {
+    private fun persistProgressThrottled() {
         val now = SystemClock.elapsedRealtime()
-        if (now - lastPersistAt < PERSIST_EVERY_MS) return
-        lastPersistAt = now
-        persistAsync()
+        if (now - lastProgressPersistAt < PERSIST_PROGRESS_EVERY_MS) return
+        lastProgressPersistAt = now
+        persistProgressAsync()
+    }
+
+    private fun persistProgressAsync() {
+        val ctx = appContext ?: return
+        io.launch {
+            val snapshot = synchronized(lock) { map.values.toList() }
+            DownloadStore.saveProgress(ctx, snapshot)
+        }
     }
 
     private fun persistAsync() {
