@@ -198,6 +198,13 @@ object DownloadLogic {
         else -> AutoDecision.ENQUEUE
     }
 
+    /**
+     * WorkManager 恢复器等待终止的判定：当前账号下是否还有需要继续处理的任务
+     * （排队 / 下载中 / 等待 Wi-Fi）。完成、失败、其他账号都不算。
+     */
+    fun hasPendingWork(entries: List<DownloadEntry>, scope: String): Boolean =
+        entries.any { it.scope == scope && (it.active || it.waitingForWifi) }
+
     /** 状态栏文案的稳定键（UI 再本地化）。 */
     fun statusKey(entry: DownloadEntry): String = when {
         entry.waitingForWifi -> "waiting_wifi"

@@ -403,6 +403,9 @@ object Downloads {
     private fun startDownload(ctx: Context, key: String, client: SubsonicClient) {
         val app = ctx.applicationContext
         if (current(key) == null) return
+        // 登记 WorkManager 恢复：进程被杀 / 重启 / 离线转在线后自动续跑（约束由 WorkManager 承载）。
+        // 即使当前因「仅 Wi-Fi」被暂停也要登记，网络条件满足时 worker 会重新恢复。
+        DownloadWork.enqueue(app)
         if (!networkAllowed(app)) {
             markWaitingForWifi(key)
             return

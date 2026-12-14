@@ -231,6 +231,36 @@ class DownloadLogicTest {
     }
 
     @Test
+    fun workerPendingWorkDetection() {
+        // 排队 / 下载中 / 等待 Wi-Fi 都算「还有待处理任务」
+        assertTrue(DownloadLogic.hasPendingWork(listOf(entry(state = DownloadState.QUEUED)), "scope"))
+        assertTrue(DownloadLogic.hasPendingWork(listOf(entry(state = DownloadState.DOWNLOADING)), "scope"))
+        assertTrue(
+            DownloadLogic.hasPendingWork(
+                listOf(entry(state = DownloadState.QUEUED, errorCode = DownloadLogic.ERR_WAITING_WIFI)),
+                "scope",
+            ),
+        )
+        // 完成 / 失败 / 其他账号都不算
+        assertFalse(
+            DownloadLogic.hasPendingWork(
+                listOf(
+                    entry(state = DownloadState.COMPLETED, hasAudio = true),
+                    entry(state = DownloadState.FAILED),
+                ),
+                "scope",
+            ),
+        )
+        assertFalse(
+            DownloadLogic.hasPendingWork(
+                listOf(entry(state = DownloadState.QUEUED).copy(scope = "scopeB")),
+                "scope",
+            ),
+        )
+        assertFalse(DownloadLogic.hasPendingWork(emptyList(), "scope"))
+    }
+
+    @Test
     fun autoCacheOffNeverAutoDownloads() {
         // 关闭自动缓存：没有记录 / 失败 / 等待 Wi-Fi / 音频被移除，都不自动入队或恢复
         assertEquals(DownloadLogic.AutoDecision.SKIP, DownloadLogic.autoDecision(false, null))
