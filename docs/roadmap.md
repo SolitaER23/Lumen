@@ -49,7 +49,7 @@ cd android
 | 阶段 | 项数 | 已完成 | 状态 |
 | --- | --- | --- | --- |
 | P0 体验与存储 | 6 | 5 | 🔄 进行中 |
-| P1 架构与工程 | 6 | 0 | 🔄 进行中（P1-1 第 2 步） |
+| P1 架构与工程 | 6 | 0 | 🔄 进行中（P1-1 第 3 步） |
 | P2 功能补齐 | 6 | 0 | ⏳ 未开始 |
 | P3 规模化与平台 | 7 | 0 | ⏳ 未开始 |
 | **合计** | **25** | **5** | |
@@ -156,7 +156,7 @@ Settings → Secrets and variables → Actions 添加 `LUMEN_KEYSTORE_BASE64`、
 
 - [ ] 抽 `PlayerState`（队列/播放/进度）到 ViewModel + `StateFlow`
 - [x] 抽 `DownloadState`（已下载/进行中集合）到 ViewModel
-- [ ] 抽 `LibraryState`（专辑/艺人/缓存）到 ViewModel
+- [x] 抽 `LibraryState`（专辑/艺人/缓存）到 ViewModel
 - [ ] `MainActivity` 只留导航与页面装配，目标 < 600 行
 - [ ] 单测：ViewModel 的状态派生（不依赖 Compose runtime）
 
@@ -167,8 +167,11 @@ Settings → Secrets and variables → Actions 添加 `LUMEN_KEYSTORE_BASE64`、
 - 第 2 步（`203c803`）：`LibraryViewModel` —— `albumTracks`（snapshot state）、`homeCache`、
   `loadAlbumTracks`（内存→磁盘→网络）、切账号清理；邻接专辑抽成纯函数 `neighborAlbum` + 3 个单测。
   真机：DJMAX（40 首 2 碟）曲目正常加载。
-剩余：`albums` 列表 / `loading` / `error` 与登录流程迁入 `LibraryViewModel`、`PlayerState` 到 ViewModel、
-MainActivity < 600 行（当前约 1465 行）、补齐 Player 的状态派生单测。
+- 第 3 步（`3bd7468`）：`LibraryViewModel` 增加 `albums` / `loading` / `error` 三个 StateFlow；
+  MainActivity 改为 collectAsState，登录/离线重试/切换账号/清数据/登出/加载失败等赋值统一走 ViewModel。
+  真机：首页 86 张专辑正常加载。
+剩余：`PlayerState` 到 ViewModel、登录流程逻辑外移、MainActivity < 600 行（当前约 1471 行）、
+补齐 Player 的状态派生单测。
 
 **依据**：`MainActivity.kt` 1500 行、几十个 `remember`；`ViewModel` 全仓基本没用
 **验收**：旋转/进程恢复后播放与下载状态不丢；`MainActivity` 行数下降 ≥ 50%
