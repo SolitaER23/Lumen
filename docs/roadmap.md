@@ -49,7 +49,7 @@ cd android
 | 阶段 | 项数 | 已完成 | 状态 |
 | --- | --- | --- | --- |
 | P0 体验与存储 | 6 | 5 | 🔄 进行中 |
-| P1 架构与工程 | 6 | 0 | ⏳ 未开始 |
+| P1 架构与工程 | 6 | 0 | 🔄 进行中（P1-1 第 1 步） |
 | P2 功能补齐 | 6 | 0 | ⏳ 未开始 |
 | P3 规模化与平台 | 7 | 0 | ⏳ 未开始 |
 | **合计** | **25** | **5** | |
@@ -155,10 +155,15 @@ Settings → Secrets and variables → Actions 添加 `LUMEN_KEYSTORE_BASE64`、
 ### P1-1 `MainActivity` 状态外提（A）
 
 - [ ] 抽 `PlayerState`（队列/播放/进度）到 ViewModel + `StateFlow`
-- [ ] 抽 `DownloadState`（已下载/进行中集合）到 ViewModel
+- [x] 抽 `DownloadState`（已下载/进行中集合）到 ViewModel
 - [ ] 抽 `LibraryState`（专辑/艺人/缓存）到 ViewModel
 - [ ] `MainActivity` 只留导航与页面装配，目标 < 600 行
 - [ ] 单测：ViewModel 的状态派生（不依赖 Compose runtime）
+
+**进度**：第 1 步完成（`3002403`）—— `DownloadUiState`（纯派生 `from(entries, scope)`）+
+`DownloadViewModel`（`combine(Downloads.entries, scope) -> StateFlow`），MainActivity 改从 `viewModel()` 取；
+`DownloadUiStateTest` 4 个用例。真机验证：设置页下载入口仍显示「481 首 · 3520.9 MB」。
+剩余：PlayerState、LibraryState、MainActivity < 600 行（当前约 1470 行）、补齐另两块的状态派生单测。
 
 **依据**：`MainActivity.kt` 1500 行、几十个 `remember`；`ViewModel` 全仓基本没用
 **验收**：旋转/进程恢复后播放与下载状态不丢；`MainActivity` 行数下降 ≥ 50%
