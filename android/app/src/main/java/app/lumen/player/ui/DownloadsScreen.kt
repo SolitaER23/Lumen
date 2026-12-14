@@ -98,6 +98,7 @@ fun DownloadsScreen(
     var pendingRemove by remember { mutableStateOf<DownloadEntry?>(null) }
     var pendingRemoveGroup by remember { mutableStateOf<DownloadGroup?>(null) }
     var wifiOnly by remember { mutableStateOf(DownloadSettings.wifiOnly(ctx)) }
+    var autoCache by remember { mutableStateOf(DownloadSettings.autoCache(ctx)) }
     val scopeRunner = androidx.compose.runtime.rememberCoroutineScope()
 
     val active = entries.filter { it.active }
@@ -182,6 +183,40 @@ fun DownloadsScreen(
                         L10n.tf(
                             "开启后在计费网络（移动数据）上暂停，等待 Wi-Fi 自动继续",
                             "When on, downloads wait for Wi-Fi instead of using mobile data",
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = LumenSizes.xxs, end = LumenSizes.xxl),
+                    )
+                }
+            }
+            item {
+                Column(Modifier.padding(top = LumenSizes.xs)) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = LumenSizes.xxs),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            L10n.t("播放时自动缓存"),
+                            style = MaterialTheme.typography.titleSmallEmphasized,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                            checked = autoCache,
+                            onCheckedChange = { enabled ->
+                                haptics.tap()
+                                autoCache = enabled
+                                DownloadSettings.setAutoCache(ctx, enabled)
+                            },
+                        )
+                    }
+                    Text(
+                        L10n.tf(
+                            "播放歌曲时自动下载音频、封面与歌词；关闭后只保留手动下载（专辑页下载按钮、曲目长按），已有下载不受影响",
+                            "Automatically download audio, cover and lyrics when a track plays. " +
+                                "When off, only manual downloads remain (album download button, track long-press); " +
+                                "existing downloads are kept",
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

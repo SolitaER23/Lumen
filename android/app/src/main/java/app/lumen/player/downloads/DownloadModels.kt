@@ -162,6 +162,22 @@ object DownloadLogic {
         else -> false
     }
 
+    /** 播放触发的自动下载该怎么做。 */
+    enum class AutoDecision { SKIP, RESUME, ENQUEUE }
+
+    /**
+     * 播放触发的自动下载决策（纯逻辑，单测锁定）：
+     * - 自动缓存关闭：一律不自动入队/恢复（即使有等待 Wi-Fi 的记录，也交给用户手动重试）；
+     * - 等待 Wi-Fi 的记录：重新检查一次网络（Wi-Fi 回来就继续）；
+     * - 其余按 [shouldSkipAuto] 决定跳过还是入队。
+     */
+    fun autoDecision(autoCache: Boolean, existing: DownloadEntry?): AutoDecision = when {
+        !autoCache -> AutoDecision.SKIP
+        existing?.waitingForWifi == true -> AutoDecision.RESUME
+        shouldSkipAuto(existing) -> AutoDecision.SKIP
+        else -> AutoDecision.ENQUEUE
+    }
+
     /** 状态栏文案的稳定键（UI 再本地化）。 */
     fun statusKey(entry: DownloadEntry): String = when {
         entry.waitingForWifi -> "waiting_wifi"

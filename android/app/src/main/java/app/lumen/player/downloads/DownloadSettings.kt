@@ -12,6 +12,7 @@ import android.content.Context
 object DownloadSettings {
     private const val PREFS = "lumen_download_settings"
     private const val KEY_WIFI_ONLY = "wifi_only"
+    private const val KEY_AUTO_CACHE = "auto_cache"
     private const val KEY_TREE_URI = "download_tree_uri"
     private const val KEY_TREE_LABEL = "download_tree_label"
 
@@ -21,6 +22,19 @@ object DownloadSettings {
     fun setWifiOnly(ctx: Context, value: Boolean) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putBoolean(KEY_WIFI_ONLY, value)
+            .apply()
+    }
+
+    /**
+     * 播放时自动缓存：默认开（与旧版行为一致）。关闭后播放不再触发自动下载/恢复，
+     * 只保留用户显式发起的下载；已有下载与等待中的任务不受影响。
+     */
+    fun autoCache(ctx: Context): Boolean =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_AUTO_CACHE, true)
+
+    fun setAutoCache(ctx: Context, value: Boolean) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_AUTO_CACHE, value)
             .apply()
     }
 

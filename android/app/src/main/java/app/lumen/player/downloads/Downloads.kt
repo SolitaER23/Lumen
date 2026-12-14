@@ -112,35 +112,35 @@ object Downloads {
         var waiting = false
         synchronized(lock) {
             val existing = map[key]
-            if (existing != null && existing.waitingForWifi) {
+            when (DownloadLogic.autoDecision(DownloadSettings.autoCache(ctx), existing)) {
+                DownloadLogic.AutoDecision.SKIP -> return false
                 // 上次因「仅 Wi-Fi」暂停：每次播放都重新检查网络，Wi-Fi 回来就继续
-                waiting = true
-            } else if (DownloadLogic.shouldSkipAuto(existing)) {
-                return false
-            } else {
-                val now = System.currentTimeMillis()
-                val next = (existing ?: DownloadEntry(
-                    key = key,
-                    trackId = track.id,
-                    storage = newStorage,
-                    createdAt = now,
-                )).copy(
-                    scope = scope(ctx),
-                    albumId = track.albumId,
-                    title = track.title,
-                    artist = track.artist,
-                    album = track.album,
-                    suffix = track.suffix,
-                    seconds = track.seconds,
-                    state = DownloadState.QUEUED,
-                    phase = if (existing?.hasAudio == true) DownloadPhase.COVER else DownloadPhase.AUDIO,
-                    errorCode = "",
-                    errorDetail = "",
-                    updatedAt = now,
-                )
-                map[key] = next
-                created = true
-                publishLocked()
+                DownloadLogic.AutoDecision.RESUME -> waiting = true
+                DownloadLogic.AutoDecision.ENQUEUE -> {
+                    val now = System.currentTimeMillis()
+                    val next = (existing ?: DownloadEntry(
+                        key = key,
+                        trackId = track.id,
+                        storage = newStorage,
+                        createdAt = now,
+                    )).copy(
+                        scope = scope(ctx),
+                        albumId = track.albumId,
+                        title = track.title,
+                        artist = track.artist,
+                        album = track.album,
+                        suffix = track.suffix,
+                        seconds = track.seconds,
+                        state = DownloadState.QUEUED,
+                        phase = if (existing?.hasAudio == true) DownloadPhase.COVER else DownloadPhase.AUDIO,
+                        errorCode = "",
+                        errorDetail = "",
+                        updatedAt = now,
+                    )
+                    map[key] = next
+                    created = true
+                    publishLocked()
+                }
             }
         }
         if (waiting) {
@@ -153,7 +153,6 @@ object Downloads {
         }
         return created
     }
-
     /**
      * 用户主动「下载整张专辑」：把 [tracks] 里还没有音频的曲目全部入队。
      *

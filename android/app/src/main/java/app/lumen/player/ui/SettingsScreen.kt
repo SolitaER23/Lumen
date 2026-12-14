@@ -1073,7 +1073,7 @@ private fun DownloadManagerEntry(count: Int, bytes: Long, onClick: () -> Unit) {
                 )
                 Text(
                     if (count <= 0) {
-                        L10n.t("播放歌曲时自动下载音频、封面与歌词")
+                        L10n.t("播放时自动缓存音频、封面与歌词")
                     } else {
                         L10n.tf(
                             count.toString() + " 首 · " + formatDownloadSize(bytes),

@@ -164,6 +164,44 @@ class DownloadLogicTest {
         )
     }
 
+    @Test
+    fun autoCacheOffNeverAutoDownloads() {
+        // 关闭自动缓存：没有记录 / 失败 / 等待 Wi-Fi / 音频被移除，都不自动入队或恢复
+        assertEquals(DownloadLogic.AutoDecision.SKIP, DownloadLogic.autoDecision(false, null))
+        assertEquals(
+            DownloadLogic.AutoDecision.SKIP,
+            DownloadLogic.autoDecision(false, entry(state = DownloadState.FAILED)),
+        )
+        assertEquals(
+            DownloadLogic.AutoDecision.SKIP,
+            DownloadLogic.autoDecision(
+                false,
+                entry(state = DownloadState.QUEUED, errorCode = DownloadLogic.ERR_WAITING_WIFI),
+            ),
+        )
+        assertEquals(
+            DownloadLogic.AutoDecision.SKIP,
+            DownloadLogic.autoDecision(false, entry(state = DownloadState.COMPLETED, hasAudio = false)),
+        )
+        // 开启自动缓存：等待 Wi-Fi 的恢复、失败的不自动重试、其余入队
+        assertEquals(DownloadLogic.AutoDecision.ENQUEUE, DownloadLogic.autoDecision(true, null))
+        assertEquals(
+            DownloadLogic.AutoDecision.RESUME,
+            DownloadLogic.autoDecision(
+                true,
+                entry(state = DownloadState.QUEUED, errorCode = DownloadLogic.ERR_WAITING_WIFI),
+            ),
+        )
+        assertEquals(
+            DownloadLogic.AutoDecision.SKIP,
+            DownloadLogic.autoDecision(true, entry(state = DownloadState.FAILED)),
+        )
+        assertEquals(
+            DownloadLogic.AutoDecision.SKIP,
+            DownloadLogic.autoDecision(true, entry(state = DownloadState.QUEUED)),
+        )
+    }
+
     private fun entry(
         state: DownloadState = DownloadState.QUEUED,
         phase: DownloadPhase = DownloadPhase.AUDIO,
