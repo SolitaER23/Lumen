@@ -138,6 +138,9 @@ import app.lumen.player.ui.HomeScreen
 import app.lumen.player.ui.albumSharedElement
 import app.lumen.player.ui.coverSharedElement
 import app.lumen.player.ui.LoginScreen
+import app.lumen.player.ui.LoginGate
+import app.lumen.player.ui.LegalGate
+import app.lumen.player.ui.OnboardingGate
 import app.lumen.player.ui.lumenTypography
 import app.lumen.player.ui.PlayingScreen
 import app.lumen.player.ui.QueueScreen
@@ -534,136 +537,42 @@ private fun App() {
     }
 
     if (!legalAccepted) {
-        app.lumen.player.ui.LumenTheme(colorScheme = FallbackScheme, hapticsEnabled = hapticsOn) {
-            when (legalDoc) {
-                "terms" -> app.lumen.player.ui.TermsScreen(
-                    onBack = { legalDoc = null },
-                    onReachedBottom = { termsRead = true },
-                )
-                "privacy" -> app.lumen.player.ui.PrivacyScreen(
-                    onBack = { legalDoc = null },
-                    onReachedBottom = { privacyRead = true },
-                )
-                else -> app.lumen.player.ui.ConsentScreen(
-                    termsRead = termsRead,
-                    privacyRead = privacyRead,
-                    onOpenTerms = { legalDoc = "terms" },
-                    onOpenPrivacy = { legalDoc = "privacy" },
-                    onAccept = {
-                        if (termsRead && privacyRead) {
-                            app.lumen.player.data.Legal.accept(ctx)
-                            legalAccepted = true
-                        }
-                    },
-                    onDecline = { (ctx as? android.app.Activity)?.finish() },
-                )
-            }
-        }
+        LegalGate(
+            legalDoc = legalDoc,
+            termsRead = termsRead,
+            privacyRead = privacyRead,
+            hapticsOn = hapticsOn,
+            onLegalDoc = { legalDoc = it },
+            onTermsRead = { termsRead = true },
+            onPrivacyRead = { privacyRead = true },
+            onAccepted = { legalAccepted = true },
+        )
         return
     }
 
     if (showOnboarding) {
-        app.lumen.player.ui.LumenTheme(colorScheme = FallbackScheme, hapticsEnabled = hapticsOn) {
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-                app.lumen.player.ui.OnboardingScreen(
-                    onDone = {
-                        app.lumen.player.data.Onboarding.complete(ctx)
-                        showOnboarding = false
-                    },
-                )
-            }
-        }
+        OnboardingGate(hapticsOn = hapticsOn, onDone = { showOnboarding = false })
         return
     }
 
-    // 本地网络权限（Android 17）：点「连接并同步」时若未授权，先弹系统授权框，授权后自动重试
-    var pendingConfig by remember { mutableStateOf<ServerConfig?>(null) }
-    val localNetworkPermission = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        val pending = pendingConfig
-        pendingConfig = null
-        if (granted && pending != null) {
-            // 同样先验证后落盘（成功后由下面的认证流程写盘）
-            cfg = pending
+    // 登录门禁（本地网络权限 / 防截屏 / 登录页）见 AuthRoutes.LoginGate
+    LoginGate(
+        cfg = cfg,
+        loading = loading,
+        error = error,
+        loggedIn = loggedIn,
+        hapticsOn = hapticsOn,
+        rootView = rootView,
+        onError = { libraryVm.setError(it) },
+        onSubmit = { c ->
+            // 先验证再落盘：连接成功后才由认证流程写凭据，避免打错的地址/密码被持久化
             libraryVm.setError(null)
+            libraryVm.setLoading(true)
+            cfg = c
             loginNonce += 1
-        } else if (!granted) {
-            libraryVm.setError(
-                L10n.tf(
-                    "未授予「本地网络」权限，无法连接局域网服务器。请在设置中允许后重试。",
-                    "Local Network permission denied; LAN servers are unreachable.",
-                ),
-            )
-        }
-    }
-
-    // 登录页含密码输入框：禁止截屏与最近任务缩略图，避免锁屏通知/分享截图泄露。
-    // Context 可能是 ContextThemeWrapper 链，必须往上解包才能拿到 Activity 的 window。
-    // 纯同步、无清理动作 → 用带 key 的 SideEffect（Compose 1.12+ 支持 key），
-    // 不要用「空 onDispose 的 DisposableEffect」来当带 key 的同步副作用：
-    // DisposableEffect 每次 key 变化都要注册/注销一个 effect 节点，开销比 SideEffect 高一个量级。
-    androidx.compose.runtime.SideEffect(loggedIn) {
-        // LocalView.current 只能在组合中读取，这里用外层已取好的 rootView
-        val window = generateSequence(rootView.context) { (it as? android.content.ContextWrapper)?.baseContext }
-            .filterIsInstance<android.app.Activity>()
-            .firstOrNull()
-            ?.window
-        if (window != null) {
-            if (!loggedIn) {
-                window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-            } else {
-                window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
-            }
-        } else {
-            app.lumen.player.util.Logx.w("LumenUi", "未找到 Activity window，无法设置 FLAG_SECURE")
-        }
-    }
-
-    if (!loggedIn) {
-        // 登录页也要套主题，否则用的是 M3 默认浅色 → 深色字压在黑底上看不清
-        app.lumen.player.ui.LumenTheme(colorScheme = FallbackScheme, hapticsEnabled = hapticsOn) {
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-                LoginScreen(
-                    initial = cfg,
-                    loading = loading,
-                    error = error,
-                    onAllowPublicCleartextChange = { enabled ->
-                        // 更新数据层闸门，保证登录页的风险确认与拦截逻辑永远一致
-                        app.lumen.player.data.NetworkGate.setAllowPublicCleartext(ctx, enabled)
-                    },
-                    onRequestLocalNetwork = {
-                        val target = cfg
-                        if (target != null) {
-                            pendingConfig = target
-                            runCatching {
-                                localNetworkPermission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
-                            }
-                        }
-                    },
-                ) { c ->
-                    libraryVm.setError(null)
-                    // Android 17：先确保本地网络权限，再发起连接；授权成功后自动重试
-                    val needsLocalNetwork = Build.VERSION.SDK_INT >= 37 &&
-                        ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_LOCAL_NETWORK) !=
-                        PackageManager.PERMISSION_GRANTED
-                    if (needsLocalNetwork) {
-                        pendingConfig = c
-                        SettingsStore.save(ctx, c)
-                        runCatching {
-                            localNetworkPermission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
-                        }
-                    } else {
-                        // 先验证再落盘：连接成功后才写凭据，避免打错的地址/密码被持久化
-                        libraryVm.setLoading(true)
-                        cfg = c
-                        loginNonce += 1
-                    }
-                }
-            }
-        }
-        return
-    }
+        },
+    )
+    if (!loggedIn) return
 
     val notificationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
