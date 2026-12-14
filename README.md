@@ -78,6 +78,7 @@ Android 上的自托管音乐播放器：**Kotlin + Jetpack Compose**，通过 S
 - [用户指南](docs/user-guide.md)
 - [隐私条款](docs/privacy-policy.md)
 - [用户协议](docs/terms-of-service.md)
+- [优化路线图](docs/roadmap.md)（P0–P3 可执行清单，完成一项打勾）
 - [兼容性说明](docs/compatibility.md)
 - [Release CI](.github/workflows/release.yml)
 - 官方更新渠道：[GitHub Releases](https://github.com/SolitaER23/Lumen/releases)（应用内「设置 → 关于 → 检查更新」直达）
