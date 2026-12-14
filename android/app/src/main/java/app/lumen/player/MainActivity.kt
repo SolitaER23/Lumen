@@ -146,6 +146,7 @@ import app.lumen.player.ui.PlayingScreen
 import app.lumen.player.ui.QueueScreen
 import app.lumen.player.ui.SettingsScreen
 import app.lumen.player.ui.SettingsRoute
+import app.lumen.player.ui.pageTransitionSpec
 import app.lumen.player.ui.schemeFromCover
 import com.gpo.yoin.symbols.YoinSymbols
 import com.gpo.yoin.symbols.rememberPlayPauseSymbolPainter
@@ -249,7 +250,7 @@ class MainActivity : ComponentActivity() {
 }
 
 /** 页面栈的动画键：屏幕 + 当前专辑，用来判断方向与触发转场 */
-private data class NavKey(val screen: Int, val album: Album?, val artistId: String? = null)
+data class NavKey(val screen: Int, val album: Album?, val artistId: String? = null)
 
 /** m4a（ALAC）在 Pixel 上能L10n.t("播")但无声，统一走 320k MP3 转码 */
 private fun streamUrl(client: SubsonicClient, t: Track): String =
@@ -1296,107 +1297,21 @@ private fun App() {
                         app.lumen.player.ui.SharedPageSwitcher(
                             target = NavKey(screen, openAlbum),
                             transitionSpec = {
-                                // 容器变换：从被点击的入口展开 / 收回，其余情况用标准淡入淡出
                                 val from = initialState as NavKey
                                 val to = targetState as NavKey
-                                fun originKeyOf(k: NavKey): String? = when (k.screen) {
-                                    // 专辑详情：封面用共享元素飞行，页面不再整体缩放
-                                    5 -> k.artistId
-                                    3 -> "settings"
-                                    6 -> "search"
-                                    7 -> "stats"
-                                    else -> null
-                                }
-                                // 艺人页统一为水平推入/推出：从艺人列表(0)或搜索结果(6)进入时，
-                                // 艺人页从左侧飞入、来源页向右让位；返回时艺人页向左飞出、来源页从右侧回来。
-                                // 只覆盖 0/6 与 5 之间，5 ↔ 专辑详情(1) 仍走共享封面转场。
-                                val artistEnter = to.screen == 5 && (from.screen == 0 || from.screen == 6)
-                                val artistExit = from.screen == 5 && (to.screen == 0 || to.screen == 6)
-                                // 全屏歌词：从底部升起、返回时落回，和"展开一层"的语义一致
-                                val lyricsEnter = to.screen == 14
-                                val lyricsExit = from.screen == 14
-                                // 方向由导航动作决定：navigate() 是进入，performBack() 是返回。
-                                // 否则专辑页会错误地从首页入口的位置再"长"出来一次。
-                                val returning = navBack
-                                val key = if (returning) originKeyOf(from) else originKeyOf(to)
-                                val origin = app.lumen.player.ui.NavOriginStore
-                                    .transformOrigin(key, screenWidthPx, screenHeightPx)
-                                val startScale = app.lumen.player.ui.NavOriginStore
-                                    .initialScale(key, screenWidthPx)
-                                if (lyricsEnter) {
-                                    (
-                                        androidx.compose.animation.fadeIn(fadeSpecForPage) +
-                                            androidx.compose.animation.slideInVertically(spatialSpecForOffset) { it }
-                                        ).togetherWith(
-                                        androidx.compose.animation.fadeOut(fastEffectsSpec),
-                                    ).using(null)
-                                } else if (lyricsExit) {
-                                    androidx.compose.animation.fadeIn(fadeSpecForPage).togetherWith(
-                                        androidx.compose.animation.slideOutVertically(spatialSpecForOffset) { it } +
-                                            androidx.compose.animation.fadeOut(fadeSpecForPage),
-                                    ).using(null)
-                                } else if (artistEnter) {
-                                    // 进入：艺人页从左侧 -全宽 推到 0，艺人列表/搜索页从 0 推到 +全宽。
-                                    // 两页同一条 spatial token，接缝在同一进度重合，不会露出第三层。
-                                    (
-                                        androidx.compose.animation.slideInHorizontally(spatialSpecForOffset) { -it }
-                                            togetherWith
-                                            androidx.compose.animation.slideOutHorizontally(spatialSpecForOffset) { it }
-                                        ).using(null)
-                                } else if (artistExit) {
-                                    // 返回：艺人页从 0 推到 -全宽，来源页从 +全宽 回到 0（T-024 逆向）。
-                                    (
-                                        androidx.compose.animation.slideInHorizontally(spatialSpecForOffset) { it }
-                                            togetherWith
-                                            androidx.compose.animation.slideOutHorizontally(spatialSpecForOffset) { -it }
-                                        ).using(null)
-                                } else if (origin != null) {
-                                    if (returning) {
-                                        androidx.compose.animation.fadeIn(fadeSpecForPage).togetherWith(
-                                            androidx.compose.animation.fadeOut(fadeSpecForPage) +
-                                                androidx.compose.animation.scaleOut(
-                                                    targetScale = startScale,
-                                                    animationSpec = spatialSpecForPage,
-                                                    transformOrigin = origin,
-                                                ),
-                                        ).using(null)
-                                    } else {
-                                        (
-                                            androidx.compose.animation.fadeIn(fadeSpecForPage) +
-                                                androidx.compose.animation.scaleIn(
-                                                    initialScale = startScale,
-                                                    animationSpec = spatialSpecForPage,
-                                                    transformOrigin = origin,
-                                                )
-                                            ).togetherWith(
-                                            androidx.compose.animation.fadeOut(fadeSpecForPage),
-                                        ).using(null)
-                                    }
-                                } else {
-                                    // 封面共享元素正在飞：页面淡入淡出必须和封面的空间动效同长。
-                                    // 否则页面先淡完、共享元素被提前收掉，看起来就是"封面飞到一半消失"。
-                                    val coverFlow = from.screen in 0..2 && to.screen in 0..2
-                                    if (coverFlow) {
-                                        // 封面飞行主导转场：
-                                        // - 进入页用 slow spatial 淡入（和封面 bounds 同一套弹簧），
-                                        //   页面内容跟着封面落位一起出现，不再"页面已经实心、封面还从
-                                        //   下面飞过播放按钮/列表"（视觉切割）；
-                                        // - 退出页 fast effects 快速淡出（无双影），再用一个不可见的
-                                        //   2% scale 弹簧把旧页保留到封面落位，飞行的最后一段不会拆
-                                        //   掉共享元素对端。
-                                        androidx.compose.animation.fadeIn(slowSpatialForPage).togetherWith(
-                                            androidx.compose.animation.fadeOut(fastEffectsSpec) +
-                                                androidx.compose.animation.scaleOut(
-                                                    targetScale = 0.98f,
-                                                    animationSpec = slowSpatialForPage,
-                                                ),
-                                        ).using(null)
-                                    } else {
-                                        androidx.compose.animation.fadeIn(fadeSpecForPage)
-                                            .togetherWith(androidx.compose.animation.fadeOut(fadeSpecForPage))
-                                            .using(null)
-                                    }
-                                }
+                                // 转场规格见 ui/PageTransitions.kt（按 from/to 语义 + navBack 方向）
+                                pageTransitionSpec(
+                                    from = from,
+                                    to = to,
+                                    navBack = navBack,
+                                    screenWidthPx = screenWidthPx,
+                                    screenHeightPx = screenHeightPx,
+                                    fadeSpec = fadeSpecForPage,
+                                    fastEffectsSpec = fastEffectsSpec,
+                                    slowSpatialSpec = slowSpatialForPage,
+                                    spatialSpec = spatialSpecForPage,
+                                    spatialSpecOffset = spatialSpecForOffset,
+                                )
                             },
                         ) { pageKey ->
                             Box(Modifier.fillMaxSize()) {
