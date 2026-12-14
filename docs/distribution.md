@@ -199,14 +199,20 @@ apksigner verify --print-certs Lumen-0.99.0.apk
 - `android/keystore.properties`（已被 `.gitignore` 排除）
 - 离线备份：`~/.lumen/keystore-backup/`（含说明，同样不进仓库）
 
-CI 手动 release 使用以下 secrets：
+自动发版：推送与 `versionName` 一致的标签（如 `v0.99.0`）会触发 `.github/workflows/release.yml`：
+单测 → 构建正式签名包 → 校验证书指纹 → 计算 SHA-256 → 用 `CHANGELOG.md` 对应段落创建 Release
+并上传 `Lumen-<version>.apk`。tag 与 `versionName` 不一致会直接失败；`workflow_dispatch` 只构建并上传
+artifact，不创建 Release；发版后本地仍可跑 `python scripts/update-release-metadata.py` 同步 dist/ 与文档。
+
+需要以下 Actions secrets（缺失会在还原 keystore 一步失败）：
 
 - `LUMEN_KEYSTORE_BASE64`：keystore 的 Base64
 - `LUMEN_KEYSTORE_PASSWORD`
 - `LUMEN_KEY_ALIAS`
 - `LUMEN_KEY_PASSWORD`
 
-产物：`.github/workflows/release.yml` 会归档 APK、`apk.sha256`、证书输出与 `mapping.txt`。
+产物：每次运行都会上传 `lumen-release-<ref>-<run>` artifact（APK、`apk.sha256`、证书输出与 `mapping.txt`），
+即使后续步骤失败也保留。
 
 ## 发布检查清单
 

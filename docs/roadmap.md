@@ -48,11 +48,11 @@ cd android
 
 | 阶段 | 项数 | 已完成 | 状态 |
 | --- | --- | --- | --- |
-| P0 体验与存储 | 6 | 4 | 🔄 进行中 |
+| P0 体验与存储 | 6 | 5 | 🔄 进行中 |
 | P1 架构与工程 | 6 | 0 | ⏳ 未开始 |
 | P2 功能补齐 | 6 | 0 | ⏳ 未开始 |
 | P3 规模化与平台 | 7 | 0 | ⏳ 未开始 |
-| **合计** | **25** | **4** | |
+| **合计** | **25** | **5** | |
 
 ---
 
@@ -113,10 +113,14 @@ cd android
 
 ### P0-5 公网地址默认强制 HTTPS（F）
 
-- [ ] 登录页：非私网地址默认要求 `https://`，HTTP 需展开「我知道风险」确认
-- [ ] `NetworkPolicy` 与 UI 判定共用同一份「私网/回环/\*.local/单标签」规则
-- [ ] 错误文案说明：Subsonic 的 token+salt 可被重放，明文链路上等同账号泄露
-- [ ] 单测：私网/公网/带端口/IPv6 各一组地址判定
+- [x] 登录页：非私网地址默认要求 `https://`，HTTP 需展开「我知道风险」确认
+- [x] `NetworkPolicy` 与 UI 判定共用同一份「私网/回环/\*.local/单标签」规则
+- [x] 错误文案说明：Subsonic 的 token+salt 可被重放，明文链路上等同账号泄露
+- [x] 单测：私网/公网/带端口/IPv6 各一组地址判定
+
+**实现备注**：底层策略（`NetworkPolicy` / `NetworkGate`）0.99.0 已有；本轮补 `normalizeBase`（无 scheme 时私网默认
+http、公网默认 https）、登录页风险开关默认收起需点开确认、风险确认按当前地址生效（换地址/重进页面重来）。
+登录页 UI 未在真机退出登录走查（避免清掉主力机登录态），策略与归一化由单测覆盖，release 启动回归无崩溃。
 
 **依据**：[`network_security_config.xml`](network_security_config.xml) `cleartextTrafficPermitted="true"`，仅靠应用层兜底
 **验收**：公网 HTTP 地址无法直接保存；私网 HTTP 一切照旧
@@ -124,11 +128,21 @@ cd android
 
 ### P0-6 Tag 触发自动发版（E）
 
-- [ ] `release.yml` 改为 `push: tags: v*` 触发（保留 `workflow_dispatch` 兜底）
+- [x] `release.yml` 改为 `push: tags: v*` 触发（保留 `workflow_dispatch` 兜底）
 - [ ] 流程：单测 → `assembleRelease` → 证书校验 → SHA-256 → 创建 Release + 上传 APK
-- [ ] 自动校验 `versionName/versionCode` 与 tag 一致，不一致直接失败
-- [ ] 失败时钉住 artifact，避免"发了一半"
+- [x] 自动校验 `versionName/versionCode` 与 tag 一致，不一致直接失败
+- [x] 失败时钉住 artifact，避免"发了一半"
 - [ ] 演练：打一个 `v0.0.0-test` 草稿 tag 验证全流程后删除
+
+**实现备注（009e2f0）**：`release.yml` 已改为 tag 触发 + `workflow_dispatch` 仅构建。tag 校验已用
+`v0.0.0-test` 演练验证（run 49307466874 在 "Resolve version and validate tag" 失败：
+"Tag v0.0.0-test does not match versionName 0.0.0 (expected v0.0.0)"）；演练分支/标签已删除。
+
+**⛔ 阻塞：仓库缺少 Actions secrets**。临时分支把 versionName 改为 0.0.0 后打 `v0.0.0` 跑完整流程
+（run 49307294063），tag 校验通过，但 "Restore release keystore" 失败：`LUMEN_KEYSTORE_BASE64 is missing`。
+当前 PAT 无权写 Actions secrets（`gh api .../actions/secrets` 403）。需在 GitHub 仓库
+Settings → Secrets and variables → Actions 添加 `LUMEN_KEYSTORE_BASE64`、`LUMEN_KEYSTORE_PASSWORD`、
+`LUMEN_KEY_ALIAS`、`LUMEN_KEY_PASSWORD` 后再跑一次演练（或直接发下一版验证）。
 
 **依据**：[`release.yml`](.github/workflows/release.yml) 只有 `workflow_dispatch` 且只产 artifact；0.99.0 是手工 8 步发出
 **验收**：以后发版 = `git tag && git push --tags`，Release 自动带 APK 与校验和
@@ -344,3 +358,4 @@ cd android
 | 2 | P0-2 曲目长按菜单 | 2026-12-14 | 未发布 | `07ebd28` | 下一首播放/加入末尾/移除下载/下载这首 真机验证；长按不触发切歌 |
 | 3 | P0-3 自动缓存开关 | 2026-12-14 | 未发布 | `8351e28` | 关闭后播放不再下载（480），重开后恢复（481）；单测 autoDecision |
 | 4 | P0-4 下载落盘治理 | 2026-12-14 | 未发布 | `014992a` | 进度补丁 85 B vs 全量 208 KB；跑下载中强杀重启后恢复 |
+| 5 | P0-5 公网强制 HTTPS | 2026-12-14 | 未发布 | `f8cfa3b` | 登录页按地址确认 + normalizeBase；IPv6/端口单测；登录页 UI 待人工走查 |
