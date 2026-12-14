@@ -1,6 +1,9 @@
 name: Release
 
 on:
+  push:
+    tags:
+      - "v*"
   workflow_dispatch:
 
 permissions:
@@ -15,19 +18,42 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: "17"
 
       - uses: android-actions/setup-android@v3
         with:
           # 默认 packages 含已移除的 "tools"；sdkmanager 会直接失败。
-          packages: 'platform-tools'
+          packages: "platform-tools"
+
+      - name: Resolve version and validate tag
+        id: version
+        run: |
+          NAME="$(grep -E '^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"' android/app/build.gradle.kts | head -1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          CODE="$(grep -E '^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*[0-9]+' android/app/build.gradle.kts | head -1 | sed -E 's/[^0-9]//g')"
+          if [ -z "$NAME" ] || [ -z "$CODE" ]; then
+            echo "::error::Could not read versionName/versionCode from android/app/build.gradle.kts"
+            exit 1
+          fi
+          echo "version=$NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "App version: $NAME ($CODE)"
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            if [ "$GITHUB_REF_NAME" != "v$NAME" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME does not match versionName $NAME (expected v$NAME)"
+              exit 1
+            fi
+            echo "Tag matches version."
+          else
+            echo "Not a tag push: build only, no GitHub Release will be created."
+          fi
 
       - name: Restore release keystore
         env:
           KEYSTORE_B64: ${{ secrets.LUMEN_KEYSTORE_BASE64 }}
         run: |
           if [ -z "$KEYSTORE_B64" ]; then
-            echo "LUMEN_KEYSTORE_BASE64 is missing"; exit 1
+            echo "::error::LUMEN_KEYSTORE_BASE64 is missing"
+            exit 1
           fi
           echo "$KEYSTORE_B64" | base64 -d > android/lumen-release.jks
 
@@ -39,30 +65,78 @@ jobs:
         run: |
           printf 'storeFile=lumen-release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
             "$STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > android/keystore.properties
+          chmod +x android/gradlew
 
       - name: Unit tests
-        run: |
-          chmod +x android/gradlew
-          android/gradlew -p android :app:testDebugUnitTest --no-daemon --stacktrace
+        run: android/gradlew -p android :app:testDebugUnitTest --no-daemon --stacktrace
 
       - name: Build signed release
         run: android/gradlew -p android :app:assembleRelease --no-daemon --stacktrace
 
       - name: Verify signature and checksum
+        id: verify
         run: |
           SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -type f | sort -V | tail -1)"
           "$APKSIGNER" verify --print-certs android/app/build/outputs/apk/release/app-release.apk | tee certs.txt
+          grep -q "c1b188500af0f966cfebec1c58de8908c8cccc4b3b6a65250fab02d43bd60a37" certs.txt \
+            || { echo "::error::Release certificate SHA-256 does not match the official certificate"; exit 1; }
           sha256sum android/app/build/outputs/apk/release/app-release.apk | tee apk.sha256
+          echo "sha=$(cut -d' ' -f1 apk.sha256)" >> "$GITHUB_OUTPUT"
 
       - name: Archive mapping
         run: cp android/app/build/outputs/mapping/release/mapping.txt mapping.txt || true
 
-      - uses: actions/upload-artifact@v4
+      - name: Stage release assets
+        run: |
+          mkdir -p release-assets
+          cp android/app/build/outputs/apk/release/app-release.apk "release-assets/Lumen-${{ steps.version.outputs.version }}.apk"
+          cp apk.sha256 certs.txt release-assets/
+
+      - name: Upload build artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          name: lumen-release
+          name: lumen-release-${{ github.ref_name }}-${{ github.run_number }}
           path: |
             android/app/build/outputs/apk/release/app-release.apk
             apk.sha256
             certs.txt
             mapping.txt
+          retention-days: 30
+
+      - name: Create GitHub Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          CODE="${{ steps.version.outputs.code }}"
+          SHA="${{ steps.verify.outputs.sha }}"
+          NOTES="$(awk -v v="$VERSION" '
+            $0 ~ "^## \\[" v "\\]" { flag = 1; next }
+            flag && $0 ~ "^## \\[" { exit }
+            flag { print }
+          ' CHANGELOG.md)"
+          {
+            echo "Lumen $VERSION（versionCode $CODE）"
+            echo
+            printf '%s\n' "$NOTES"
+            echo
+            echo "---"
+            echo
+            echo "**安装包**：Lumen-$VERSION.apk（arm64-v8a，Android 8.0+）"
+            echo "**SHA-256**：$SHA"
+            echo "**签名证书 SHA-256**：c1b188500af0f966cfebec1c58de8908c8cccc4b3b6a65250fab02d43bd60a37"
+            echo
+            echo "覆盖安装请使用同一签名证书的 APK；卸载会清除本机账号、播放历史与缓存。"
+          } > release-notes.md
+          ASSET="release-assets/Lumen-$VERSION.apk"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists; re-uploading asset"
+            gh release upload "$GITHUB_REF_NAME" "$ASSET" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$ASSET" \
+              --title "Lumen $VERSION" \
+              --notes-file release-notes.md
+          fi
