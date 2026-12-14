@@ -1,16 +1,24 @@
 package app.lumen.player.downloads
 
+import android.app.Notification
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ForegroundInfo
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import app.lumen.player.data.SettingsStore
 import app.lumen.player.data.SubsonicClient
+import app.lumen.player.util.L10n
+import app.lumen.player.util.Logx
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.TimeUnit
@@ -31,6 +39,9 @@ class DownloadResumeWorker(appContext: Context, params: WorkerParameters) : Coro
         val scope = Downloads.scope(ctx)
         // 没有待处理任务就安静结束（不无谓占用一次后台运行机会）
         if (!DownloadLogic.hasPendingWork(Downloads.entries.value, scope)) return Result.success()
+        // 作为前台任务运行：被 WorkManager 从后台拉起时也显示通知，并避免后台启动前台服务受限
+        runCatching { setForeground(foregroundInfo(ctx, scope)) }
+            .onFailure { Logx.w("LumenDownloads", "WorkManager setForeground 失败: " + it.message) }
         Downloads.resume(ctx, SubsonicClient(cfg))
         val done = withTimeoutOrNull(MAX_WAIT_MS) {
             Downloads.entries.first { !DownloadLogic.hasPendingWork(it, scope) }
@@ -40,8 +51,43 @@ class DownloadResumeWorker(appContext: Context, params: WorkerParameters) : Coro
         return if (done) Result.success() else Result.retry()
     }
 
+    /**
+     * WorkManager 前台通知：与 DownloadService 共用 lumen_downloads 渠道，但用独立通知 id，
+     * 避免与 DownloadService 的进度通知相互覆盖/提前移除。
+     */
+    private fun foregroundInfo(ctx: Context, scope: String): ForegroundInfo {
+        DownloadService.ensureChannel(ctx)
+        val pending = Downloads.entries.value.count { it.scope == scope && (it.active || it.waitingForWifi) }
+        val open = PendingIntent.getActivity(
+            ctx,
+            0,
+            Intent().setClassName(ctx, "app.lumen.player.MainActivity").apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = Notification.Builder(ctx, DownloadService.CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle(L10n.t("正在下载歌曲"))
+            .setContentText(L10n.tf(pending.toString() + " 首（后台恢复）", pending.toString() + " tracks (background resume)"))
+            .setContentIntent(open)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setProgress(0, 0, true)
+            .build()
+        return if (Build.VERSION.SDK_INT >= 29) {
+            ForegroundInfo(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            ForegroundInfo(NOTIFICATION_ID, notification)
+        }
+    }
+
     private companion object {
         const val MAX_WAIT_MS = 8 * 60 * 1000L
+        /** 独立于 DownloadService(1002) 的通知 id */
+        const val NOTIFICATION_ID = 1003
     }
 }
 

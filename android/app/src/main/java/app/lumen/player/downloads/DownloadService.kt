@@ -120,18 +120,7 @@ class DownloadService : Service() {
 
     override fun onBind(intent: Intent?): android.os.IBinder? = null
 
-    private fun createChannel() {
-        val nm = getSystemService(NotificationManager::class.java)
-        if (nm.getNotificationChannel(CHANNEL) == null) {
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, L10n.t("下载"), NotificationManager.IMPORTANCE_LOW).apply {
-                    description = L10n.tf("显示歌曲下载进度", "Shows song download progress")
-                    setShowBadge(false)
-                    enableVibration(false)
-                },
-            )
-        }
-    }
+    private fun createChannel() = ensureChannel(this)
 
     override fun onDestroy() {
         observer?.cancel()
@@ -141,8 +130,22 @@ class DownloadService : Service() {
     }
 
     companion object {
-        private const val CHANNEL = "lumen_downloads"
+        internal const val CHANNEL = "lumen_downloads"
         private const val NOTIFICATION_ID = 1002
+
+        /** 下载通知渠道（服务与 WorkManager 恢复 worker 共用）。 */
+        internal fun ensureChannel(ctx: Context) {
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            if (nm.getNotificationChannel(CHANNEL) == null) {
+                nm.createNotificationChannel(
+                    NotificationChannel(CHANNEL, L10n.t("下载"), NotificationManager.IMPORTANCE_LOW).apply {
+                        description = L10n.tf("显示歌曲下载进度", "Shows song download progress")
+                        setShowBadge(false)
+                        enableVibration(false)
+                    },
+                )
+            }
+        }
 
         fun start(ctx: Context) {
             runCatching { ctx.startService(Intent(ctx, DownloadService::class.java)) }
