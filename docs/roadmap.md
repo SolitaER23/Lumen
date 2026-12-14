@@ -49,10 +49,10 @@ cd android
 | 阶段 | 项数 | 已完成 | 状态 |
 | --- | --- | --- | --- |
 | P0 体验与存储 | 6 | 5 | 🔄 进行中 |
-| P1 架构与工程 | 7 | 3 | 🔄 进行中 |
+| P1 架构与工程 | 7 | 4 | 🔄 进行中 |
 | P2 功能补齐 | 6 | 0 | ⏳ 未开始 |
 | P3 规模化与平台 | 7 | 0 | ⏳ 未开始 |
-| **合计** | **26** | **8** | |
+| **合计** | **26** | **9** | |
 
 ---
 
@@ -245,11 +245,19 @@ PlaybackService 后 `am kill` 杀掉进程（pid 消失）→ 打开 Wi-Fi 后�
 
 ### P1-4 下载配额与完整性兜底（C）
 
-- [ ] 设置项：下载占用上限（如 10/20/50 GB 或"不限制"）
-- [ ] 超额时提示，并提供「按最久未听清理」一键处理
-- [ ] 连续失败 3 次的记录标记为「已放弃」，不再自动重试
-- [ ] 完成后校验文件大小与 `Content-Length` 一致，不一致自动重下一次
-- [ ] 单测：配额裁剪顺序、失败计数状态机
+- [x] 设置项：下载占用上限（如 10/20/50 GB 或"不限制"）
+- [x] 超额时提示，并提供「按最久未听清理」一键处理
+- [x] 连续失败 3 次的记录标记为「已放弃」，不再自动重试
+- [x] 完成后校验文件大小与 `Content-Length` 一致，不一致自动重下一次
+- [x] 单测：配额裁剪顺序、失败计数状态机
+
+**实现备注（`7301cbd`）**：`DownloadSettings.quotaBytes`（默认 0 不限制）+ `DownloadLogic.planTrim`
+（按专辑最后收听时间 → updatedAt → key；只动已完成有音频的条目；quota<=0 不限）+ `Downloads.trimToQuota`；
+`DownloadEntry.failCount` / `abandoned` + `afterFailure`（连续 3 次放弃）+ `retryAll` 跳过已放弃；
+完整性检查在原有「written != total」基础上，`IncompleteBodyException` 触发清 .part 自动重下一次；
+DownloadsScreen 增加配额选择、超额提示与「按最久未听」清理按钮、已放弃文案。
+真机：下载管理选 10GB 后显示当前占用与清理说明，恢复不限制；481 首正常。
+未在真机构造出超额（本机 3.5GB < 最小上限 10GB）与连续失败 3 次，二者由单测覆盖。
 
 **依据**：`Downloads` 无配额、无失败计数上限（`retry` 可无限重试）
 **验收**：把上限设成 1 GB，超出的最久未听曲目被自动清理且播放仍可在线进行
@@ -428,3 +436,4 @@ PlaybackService 后 `am kill` 杀掉进程（pid 消失）→ 打开 Wi-Fi 后�
 | 6 | P1-1 状态外提 | 2026-12-14 | 未发布 | `3002403`…`bda7706` | Download/Library/Player/Appearance VM + SettingsRoute + AuthRoutes + PageTransitions + AppScreens；MainActivity 约 1524 → 1191 行；行数目标调整见 P1-1 备注 |
 | 7 | P1-2 导航状态持久化 | 2026-12-14 | 未发布 | `5eece4c` | NavSnapshot JSON + rememberSaveable；「不保留活动」下专辑页恢复、返回回首页；NavStateTest 4 个 |
 | 8 | P1-3 WorkManager 下载恢复 | 2026-12-14 | 未发布 | `2363e11` + `5c24241` | DownloadResumeWorker（约束/退避/前台通知）；杀进程后开 Wi-Fi 自动续跑；传输仍由 Downloads+FGS 执行 |
+| 9 | P1-4 下载配额与失败上限 | 2026-12-14 | 未发布 | `7301cbd` | quota 设置 + planTrim 最久未听清理 + 3 次失败放弃 + 完整性自动重下一次；单测覆盖，清理/放弃真机未构造 |
