@@ -49,7 +49,7 @@ cd android
 | 阶段 | 项数 | 已完成 | 状态 |
 | --- | --- | --- | --- |
 | P0 体验与存储 | 6 | 5 | 🔄 进行中 |
-| P1 架构与工程 | 6 | 0 | 🔄 进行中（P1-1 第 4 步） |
+| P1 架构与工程 | 6 | 0 | 🔄 进行中（P1-1 第 5 步） |
 | P2 功能补齐 | 6 | 0 | ⏳ 未开始 |
 | P3 规模化与平台 | 7 | 0 | ⏳ 未开始 |
 | **合计** | **25** | **5** | |
@@ -174,8 +174,13 @@ Settings → Secrets and variables → Actions 添加 `LUMEN_KEYSTORE_BASE64`、
   playMode/coverDirection/durationMs）经 snapshotFlow → StateFlow 暴露；positionMs 保留在
   Playback 的 snapshot state（进度条仍在绘制阶段读，不触发整页重组）。效果与各页面参数改走 playerState。
   真机：继续播放后专辑页按钮变「暂停」、迷你条显示当前曲、播放页进度 0:39 → 0:41 正常。
-剩余：登录流程逻辑外移、MainActivity < 600 行（当前约 1474 行）、Player 的状态派生单测
+- 第 5 步（`3218354`）：`AppearanceViewModel`（对比度/主题/配色/AMOLED/渐变/Material You/锁色/触感/fadeMs）
+  + `SettingsRoute`（设置页装配外移，MainActivity 设置页调用约 100 行 → 约 30 行）。真机：设置摘要正确、
+  切浅色立即生效并切回跟随系统成功。
+剩余：登录流程逻辑外移、MainActivity < 600 行（当前约 1462 行）、Player 的状态派生单测
 （本项 Player 用 snapshotFlow 直读 Playback，派生逻辑很少，测试集中在 DownloadUiState / neighborAlbum）。
+**备注（2026-12-14）**：< 600 行目标剩余差距较大；主函数仍含主题计算、登录编排、转场与页面路由。
+若继续按此目标，需再拆登录/同意/引导、页面路由与转场三块（预计还需 2–3 轮，收益递减）。
 
 **依据**：`MainActivity.kt` 1500 行、几十个 `remember`；`ViewModel` 全仓基本没用
 **验收**：旋转/进程恢复后播放与下载状态不丢；`MainActivity` 行数下降 ≥ 50%
