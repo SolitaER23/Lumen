@@ -51,6 +51,25 @@ class QueueLogicTest {
     }
 
     @Test
+    fun insertPlanHandlesDuplicatesAndPosition() {
+        // 空队列：下一首播放/加入末尾都落在 0
+        assertEquals(QueueInsert(-1, 0), planInsert(size = 0, existing = -1, current = -1, nextAfterCurrent = true))
+        assertEquals(QueueInsert(-1, 0), planInsert(size = 0, existing = -1, current = -1, nextAfterCurrent = false))
+        // 新曲目：下一首播放插在当前之后，加入末尾插在最后
+        assertEquals(QueueInsert(-1, 2), planInsert(size = 3, existing = -1, current = 1, nextAfterCurrent = true))
+        assertEquals(QueueInsert(-1, 3), planInsert(size = 3, existing = -1, current = 1, nextAfterCurrent = false))
+        // 已在队列里且在当前曲目之前：先移除（当前下标前移），再插到新的当前之后
+        assertEquals(QueueInsert(0, 2), planInsert(size = 3, existing = 0, current = 2, nextAfterCurrent = true))
+        // 已在队列里且在当前曲目之后：移除后再插到当前之后（即它原来的位置附近）
+        assertEquals(QueueInsert(2, 2), planInsert(size = 3, existing = 2, current = 1, nextAfterCurrent = true))
+        // 加入末尾：去重后放到新的末尾
+        assertEquals(QueueInsert(0, 2), planInsert(size = 3, existing = 0, current = 1, nextAfterCurrent = false))
+        // 当前曲目本身：无需变更
+        assertEquals(null, planInsert(size = 3, existing = 1, current = 1, nextAfterCurrent = true))
+        assertEquals(null, planInsert(size = 3, existing = 1, current = 1, nextAfterCurrent = false))
+    }
+
+    @Test
     fun removingItemsUpdatesCurrentTrackIndex() {
         // 删当前曲目前面的一首 → 当前下标前移
         assertEquals(1, indexAfterRemove(current = 2, removed = 0, sizeBefore = 4))

@@ -1434,6 +1434,19 @@ private fun App() {
                             onDownloadAll = { list ->
                                 Downloads.downloadTracks(ctx, list, client)
                             },
+                            playMode = playback.playMode,
+                            // 曲目长按菜单
+                            onDownloadTrack = { t -> Downloads.downloadTracks(ctx, listOf(t), client) },
+                            onRemoveDownload = { t ->
+                                downloadEntries.firstOrNull { it.scope == downloadScope && it.trackId == t.id }
+                                    ?.let { Downloads.removeEntry(ctx, it) }
+                            },
+                            onPlayNext = { t -> playback.playNext(t) },
+                            onAddToQueue = { t -> playback.addToQueue(t) },
+                            onOpenQueue = { navigate(NavKey(16, null)) },
+                            onOpenAlbum = { id ->
+                                albums.firstOrNull { it.id == id }?.let { navigate(NavKey(1, it)) }
+                            },
                             onPlay = { start ->
                                 val list = albumTracksCache[album.id].orEmpty()
                                 if (list.isNotEmpty()) {

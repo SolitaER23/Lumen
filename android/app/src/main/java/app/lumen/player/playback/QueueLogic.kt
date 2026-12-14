@@ -43,3 +43,29 @@ fun indexAfterRemove(current: Int, removed: Int, sizeBefore: Int): Int {
         else -> current
     }
 }
+
+/**
+ * 曲目菜单「下一首播放 / 加入队列末尾」的规划结果。
+ *
+ * [removeAt] = -1 表示队列里没有同一首（直接插入）；否则先移除这个下标（去重，保证队列页的
+ * key 唯一），再在 [insertAt] 插入。
+ */
+data class QueueInsert(val removeAt: Int, val insertAt: Int)
+
+/**
+ * 计算插入位置。[existing] 是同一首歌在队列中的下标（没有为 -1），[current] 是当前曲目下标。
+ *
+ * 返回 null 表示无需变更——要插入的正是正在播放的那首。
+ * 随机播放时「下一首播放」没有确定语义，调用方（UI）应禁用该项，这里不区分播放模式。
+ */
+fun planInsert(size: Int, existing: Int, current: Int, nextAfterCurrent: Boolean): QueueInsert? {
+    if (existing >= 0 && existing == current) return null
+    val afterRemoveCurrent = if (existing in 0 until current) current - 1 else current
+    val afterRemoveSize = if (existing >= 0) size - 1 else size
+    val insertAt = if (nextAfterCurrent) {
+        if (afterRemoveCurrent < 0) 0 else (afterRemoveCurrent + 1).coerceAtMost(afterRemoveSize)
+    } else {
+        afterRemoveSize
+    }
+    return QueueInsert(removeAt = existing, insertAt = insertAt)
+}

@@ -391,6 +391,41 @@ class Playback(private val ctx: Context) {
         persistQueue()
     }
 
+    /** 曲目菜单：「下一首播放」——插到当前曲目之后；已在队列则移动过来。正在播的这首返回 false。 */
+    fun playNext(track: Track): Boolean = insertTrack(track, nextAfterCurrent = true)
+
+    /** 曲目菜单：「加入队列末尾」——已在队列则移到末尾。正在播的这首返回 false。 */
+    fun addToQueue(track: Track): Boolean = insertTrack(track, nextAfterCurrent = false)
+
+    /**
+     * 把 [track] 插入队列（去重：同 id 先移除再插到目标位置）。
+     * 返回 false = 没有变化（要插入的正是当前曲目，或曲目无效）。
+     */
+    private fun insertTrack(track: Track, nextAfterCurrent: Boolean): Boolean {
+        if (track.id.isBlank()) return false
+        val existing = queue.indexOfFirst { it.id == track.id }
+        val plan = planInsert(queue.size, existing, index, nextAfterCurrent) ?: return false
+        val loaded = player.mediaItemCount == queue.size
+        if (plan.removeAt >= 0) {
+            if (loaded) player.removeMediaItem(plan.removeAt)
+            val list = queue.toMutableList()
+            list.removeAt(plan.removeAt)
+            queue = list
+            index = if (loaded) player.currentMediaItemIndex else indexAfterRemove(index, plan.removeAt, list.size + 1)
+        }
+        val list = queue.toMutableList()
+        list.add(plan.insertAt, track)
+        queue = list
+        if (loaded) {
+            player.addMediaItem(plan.insertAt, mediaItemOf(track))
+            index = player.currentMediaItemIndex
+        } else if (plan.insertAt <= index) {
+            index += 1
+        }
+        persistQueue()
+        return true
+    }
+
     /** 队列页：直接跳到第 [at] 首并开始播放。 */
     fun playAt(at: Int) {
         if (at !in queue.indices) return

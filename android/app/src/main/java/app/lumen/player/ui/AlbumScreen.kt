@@ -6,7 +6,9 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +28,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -57,6 +61,7 @@ import app.lumen.player.data.absoluteStart
 import app.lumen.player.data.discsOf
 import app.lumen.player.data.resumeStartMs
 import app.lumen.player.data.tracksOfDisc
+import app.lumen.player.playback.PlayMode
 import com.gpo.yoin.symbols.YoinSymbols
 
 /**
@@ -69,7 +74,11 @@ import com.gpo.yoin.symbols.YoinSymbols
  *   （记录由播放器写入 [app.lumen.player.data.AlbumResumeStore]，曲目 id 已在本页校验）；
  * - 多碟用 FilterChip 切换，曲目行用 Surface + M3 字阶，当前曲目用 primaryContainer。
  */
-@OptIn(ExperimentalMaterial3Api::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(
+    ExperimentalMaterial3Api::class,
+    androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class,
+    ExperimentalFoundationApi::class,
+)
 @Composable
 fun AlbumScreen(
     album: Album,
@@ -103,6 +112,20 @@ fun AlbumScreen(
      * @return 本次真正新建或重新排队的曲目数；0 表示没有需要下载的曲目。
      */
     onDownloadAll: (List<Track>) -> Int = { _ -> 0 },
+    /** 当前播放模式：随机播放时「下一首播放」没有确定语义，菜单里禁用并提示 */
+    playMode: PlayMode = PlayMode.LIST,
+    /** 曲目长按菜单「下载这首」：返回本次入队数（0 = 已在队列或已下载） */
+    onDownloadTrack: (Track) -> Int = { 0 },
+    /** 曲目长按菜单「移除下载」 */
+    onRemoveDownload: (Track) -> Unit = {},
+    /** 曲目长按菜单「下一首播放」：返回是否真的改动了队列 */
+    onPlayNext: (Track) -> Boolean = { false },
+    /** 曲目长按菜单「加入队列末尾」：返回是否真的改动了队列 */
+    onAddToQueue: (Track) -> Boolean = { false },
+    /** 曲目长按菜单「查看播放队列」 */
+    onOpenQueue: () -> Unit = {},
+    /** 曲目长按菜单「查看专辑」（曲目不属于当前专辑时出现） */
+    onOpenAlbum: (String) -> Unit = {},
 ) {
     androidx.activity.compose.BackHandler { onBack() }
     val scheme = MaterialTheme.colorScheme
@@ -370,52 +393,169 @@ fun AlbumScreen(
             if (showList) {
                 itemsIndexed(list, key = { _, t -> t.id }, contentType = { _, _ -> "track" }) { i, track ->
                     val active = track.id == currentTrackId
-                    Surface(
-                        // 点当前这首等价于按播放/暂停：播放中暂停、暂停中继续，
-                        // 不重建队列也就不会从头重播；点其他曲目才切歌
-                        onClick = {
-                            haptics.confirm()
-                            if (active) onToggle() else onPlay(startIndex + i)
-                        },
-                        shape = MaterialTheme.shapes.large,
-                        color = if (active) scheme.primaryContainer else Color.Transparent,
-                        contentColor = if (active) scheme.onPrimaryContainer else scheme.onSurface,
-                        modifier = Modifier
-                            .animateItem(
-                                fadeInSpec = fastEffects,
-                                placementSpec = placementSpec,
-                                fadeOutSpec = fastEffects,
-                            )
-                            .fillMaxWidth()
-                            .padding(horizontal = LumenSizes.s, vertical = 1.dp),
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth().height(56.dp).padding(horizontal = LumenSizes.s),
-                            verticalAlignment = Alignment.CenterVertically,
+                    val downloaded = track.id in downloadedTrackIds
+                    var menuOpen by remember(track.id) { mutableStateOf(false) }
+                    Box {
+                        Surface(
+                            shape = MaterialTheme.shapes.large,
+                            color = if (active) scheme.primaryContainer else Color.Transparent,
+                            contentColor = if (active) scheme.onPrimaryContainer else scheme.onSurface,
+                            modifier = Modifier
+                                .animateItem(
+                                    fadeInSpec = fastEffects,
+                                    placementSpec = placementSpec,
+                                    fadeOutSpec = fastEffects,
+                                )
+                                .fillMaxWidth()
+                                .padding(horizontal = LumenSizes.s, vertical = 1.dp)
+                                .combinedClickable(
+                                    // 点当前这首等价于按播放/暂停：播放中暂停、暂停中继续，
+                                    // 不重建队列也就不会从头重播；点其他曲目才切歌
+                                    onClick = {
+                                        haptics.confirm()
+                                        if (active) onToggle() else onPlay(startIndex + i)
+                                    },
+                                    onLongClick = {
+                                        haptics.longPress()
+                                        menuOpen = true
+                                    },
+                                ),
                         ) {
-                            TrackDownloadBadge(
-                                downloaded = track.id in downloadedTrackIds,
-                                downloading = track.id in downloadingTrackIds,
+                            Row(
+                                Modifier.fillMaxWidth().height(56.dp).padding(horizontal = LumenSizes.s),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TrackDownloadBadge(
+                                    downloaded = downloaded,
+                                    downloading = track.id in downloadingTrackIds,
+                                )
+                                Text(
+                                    "%02d".format(i + 1),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (active) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                                    modifier = Modifier.width(32.dp),
+                                )
+                                Text(
+                                    track.title,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(Modifier.width(LumenSizes.xs))
+                                Text(
+                                    "%d:%02d".format(track.seconds / 60, track.seconds % 60),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (active) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        // 长按菜单（Popup，不会撑开列表行也不会被行裁剪）
+                        DropdownMenu(
+                            expanded = menuOpen,
+                            onDismissRequest = { menuOpen = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(if (downloaded) L10n.t("移除下载") else L10n.t("下载这首")) },
+                                leadingIcon = {
+                                    Icon(
+                                        if (downloaded) YoinSymbols.Delete else YoinSymbols.Download,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                },
+                                onClick = {
+                                    menuOpen = false
+                                    if (downloaded) {
+                                        onRemoveDownload(track)
+                                        downloadHint = L10n.t("已移除下载")
+                                    } else {
+                                        val added = onDownloadTrack(track)
+                                        downloadHint = if (added > 0) {
+                                            L10n.t("已加入下载队列")
+                                        } else {
+                                            L10n.t("已在下载队列或已下载")
+                                        }
+                                    }
+                                },
                             )
-                            Text(
-                                "%02d".format(i + 1),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (active) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                                modifier = Modifier.width(32.dp),
+                            if (playMode == PlayMode.SHUFFLE) {
+                                // 随机播放下没有确定的「下一首」，只保留加入末尾
+                                DropdownMenuItem(
+                                    text = { Text(L10n.t("随机播放中：仅支持加入队列末尾")) },
+                                    enabled = false,
+                                    onClick = {},
+                                )
+                            } else {
+                                DropdownMenuItem(
+                                    text = { Text(L10n.t("下一首播放")) },
+                                    leadingIcon = {
+                                        Icon(
+                                            YoinSymbols.PlayArrow,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    },
+                                    onClick = {
+                                        menuOpen = false
+                                        val changed = onPlayNext(track)
+                                        downloadHint = if (changed) {
+                                            L10n.tf("已设为下一首播放：${track.title}", "Up next: ${track.title}")
+                                        } else {
+                                            L10n.t("正在播放中")
+                                        }
+                                    },
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text(L10n.t("加入队列末尾")) },
+                                leadingIcon = {
+                                    Icon(
+                                        YoinSymbols.Playlist,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                },
+                                onClick = {
+                                    menuOpen = false
+                                    val changed = onAddToQueue(track)
+                                    downloadHint = if (changed) {
+                                        L10n.tf("已加入队列末尾：${track.title}", "Added to queue: ${track.title}")
+                                    } else {
+                                        L10n.t("正在播放中")
+                                    }
+                                },
                             )
-                            Text(
-                                track.title,
-                                style = MaterialTheme.typography.bodyLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
+                            DropdownMenuItem(
+                                text = { Text(L10n.t("查看播放队列")) },
+                                leadingIcon = {
+                                    Icon(
+                                        YoinSymbols.Queue,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                },
+                                onClick = {
+                                    menuOpen = false
+                                    onOpenQueue()
+                                },
                             )
-                            Spacer(Modifier.width(LumenSizes.xs))
-                            Text(
-                                "%d:%02d".format(track.seconds / 60, track.seconds % 60),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (active) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                            )
+                            if (track.albumId.isNotBlank() && track.albumId != album.id) {
+                                DropdownMenuItem(
+                                    text = { Text(L10n.t("查看专辑")) },
+                                    leadingIcon = {
+                                        Icon(
+                                            YoinSymbols.Library,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    },
+                                    onClick = {
+                                        menuOpen = false
+                                        onOpenAlbum(track.albumId)
+                                    },
+                                )
+                            }
                         }
                     }
                 }
