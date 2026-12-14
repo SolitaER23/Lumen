@@ -49,7 +49,7 @@ cd android
 | 阶段 | 项数 | 已完成 | 状态 |
 | --- | --- | --- | --- |
 | P0 体验与存储 | 6 | 5 | 🔄 进行中 |
-| P1 架构与工程 | 6 | 0 | 🔄 进行中（P1-1 第 3 步） |
+| P1 架构与工程 | 6 | 0 | 🔄 进行中（P1-1 第 4 步） |
 | P2 功能补齐 | 6 | 0 | ⏳ 未开始 |
 | P3 规模化与平台 | 7 | 0 | ⏳ 未开始 |
 | **合计** | **25** | **5** | |
@@ -154,7 +154,7 @@ Settings → Secrets and variables → Actions 添加 `LUMEN_KEYSTORE_BASE64`、
 
 ### P1-1 `MainActivity` 状态外提（A）
 
-- [ ] 抽 `PlayerState`（队列/播放/进度）到 ViewModel + `StateFlow`
+- [x] 抽 `PlayerState`（队列/播放/进度）到 ViewModel + `StateFlow`
 - [x] 抽 `DownloadState`（已下载/进行中集合）到 ViewModel
 - [x] 抽 `LibraryState`（专辑/艺人/缓存）到 ViewModel
 - [ ] `MainActivity` 只留导航与页面装配，目标 < 600 行
@@ -170,8 +170,12 @@ Settings → Secrets and variables → Actions 添加 `LUMEN_KEYSTORE_BASE64`、
 - 第 3 步（`3bd7468`）：`LibraryViewModel` 增加 `albums` / `loading` / `error` 三个 StateFlow；
   MainActivity 改为 collectAsState，登录/离线重试/切换账号/清数据/登出/加载失败等赋值统一走 ViewModel。
   真机：首页 86 张专辑正常加载。
-剩余：`PlayerState` 到 ViewModel、登录流程逻辑外移、MainActivity < 600 行（当前约 1471 行）、
-补齐 Player 的状态派生单测。
+- 第 4 步（`b66efe9`）：`PlayerViewModel` + `PlayerUiState`（queue/index/current/playing/playIntent/
+  playMode/coverDirection/durationMs）经 snapshotFlow → StateFlow 暴露；positionMs 保留在
+  Playback 的 snapshot state（进度条仍在绘制阶段读，不触发整页重组）。效果与各页面参数改走 playerState。
+  真机：继续播放后专辑页按钮变「暂停」、迷你条显示当前曲、播放页进度 0:39 → 0:41 正常。
+剩余：登录流程逻辑外移、MainActivity < 600 行（当前约 1474 行）、Player 的状态派生单测
+（本项 Player 用 snapshotFlow 直读 Playback，派生逻辑很少，测试集中在 DownloadUiState / neighborAlbum）。
 
 **依据**：`MainActivity.kt` 1500 行、几十个 `remember`；`ViewModel` 全仓基本没用
 **验收**：旋转/进程恢复后播放与下载状态不丢；`MainActivity` 行数下降 ≥ 50%
