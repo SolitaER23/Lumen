@@ -34,13 +34,35 @@ class InsecureBaseException(
     val verdict: CleartextVerdict,
 ) : IllegalArgumentException(
     if (verdict == CleartextVerdict.PUBLIC_CLEARTEXT) {
-        "公网地址使用明文 HTTP 被拒绝：请改用 HTTPS，或在登录页勾选风险开关"
+        "公网地址使用明文 HTTP 被拒绝：Subsonic 的 token/salt 可被截获重放，等同账号泄露；请改用 HTTPS，或在登录页确认风险"
     } else {
         "服务器地址不合法：" + base
     },
 )
 
 object NetworkPolicy {
+
+    /**
+     * 补全用户输入的 scheme（登录页「默认要求 https://」）：
+     * - 没写 scheme 时按主机类型给默认值：私网/回环/\*.local/单标签 → `http://`，
+     *   其余公网主机（含裸 IPv6）→ `https://`；
+     * - 已有 scheme、或无法判断时原样返回（仅 trim）。
+     */
+    fun normalizeBase(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.contains("://")) return trimmed
+        val authority = trimmed.substringBefore('/')
+        val isBareIpv6 = authority.count { it == ':' } > 1 && !authority.startsWith("[")
+        val host = when {
+            authority.startsWith("[") -> authority.substringAfter('[').substringBefore(']')
+            isBareIpv6 -> authority
+            else -> authority.substringBefore(':')
+        }
+        val scheme = if (host.isNotBlank() && isPrivateHost(host)) "http" else "https"
+        val bracketed = if (isBareIpv6) "[" + authority + "]" else authority
+        val rest = trimmed.substring(authority.length)
+        return scheme + "://" + bracketed + rest
+    }
 
     fun evaluate(base: String, allowPublicCleartext: Boolean): CleartextVerdict {
         // 用 java.net.URI 而不是 android.net.Uri：这里要保持纯 JVM 可测（Uri 在单测里是 stub）

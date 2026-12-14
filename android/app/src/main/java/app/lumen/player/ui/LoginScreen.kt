@@ -20,6 +20,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,16 +42,35 @@ fun LoginScreen(
     loading: Boolean,
     error: String?,
     onRequestLocalNetwork: () -> Unit = {},
-    allowPublicCleartext: Boolean = false,
     onAllowPublicCleartextChange: (Boolean) -> Unit = {},
     onSubmit: (ServerConfig) -> Unit,
 ) {
     var base by remember { mutableStateOf(initial.base.ifBlank { "http://" }) }
     var user by remember { mutableStateOf(initial.user) }
     var pass by remember { mutableStateOf(initial.password) }
-    // 明文 HTTP 策略：私网放行（自托管常态），公网必须显式确认
-    val verdict = remember(base, allowPublicCleartext) {
-        NetworkPolicy.evaluate(base, allowPublicCleartext)
+    // 没写 scheme 时按主机类型补全：私网默认 http://，公网默认 https://
+    val normalized = remember(base) { NetworkPolicy.normalizeBase(base) }
+    // 明文 HTTP 策略：私网放行（自托管常态）；公网默认要求 HTTPS，
+    // 风险确认只对「当前这个地址」生效——换地址或重新进入登录页都要再确认一次。
+    var riskAccepted by remember { mutableStateOf(false) }
+    var riskExpanded by remember { mutableStateOf(false) }
+    val verdict = remember(normalized, riskAccepted) {
+        NetworkPolicy.evaluate(normalized, allowPublicCleartext = riskAccepted)
+    }
+    // 是否属于「公网 + http」：与 verdict 分开算，这样接受风险后仍能看到说明和开关
+    val publicCleartextHost = remember(normalized) {
+        NetworkPolicy.evaluate(normalized, allowPublicCleartext = false) == CleartextVerdict.PUBLIC_CLEARTEXT
+    }
+    val privateCleartext = remember(normalized, publicCleartextHost) {
+        normalized.lowercase().startsWith("http://") && !publicCleartextHost
+    }
+    androidx.compose.runtime.LaunchedEffect(base) {
+        // 换了地址：撤销上一次的同意并收起风险确认，避免上一地址的同意静默沿用
+        if (riskAccepted) {
+            riskAccepted = false
+            onAllowPublicCleartextChange(false)
+        }
+        riskExpanded = false
     }
     val haptics = rememberLumenHaptics()
     // 连接失败时给一次"被拒绝"的反馈，比只弹一行红字更容易被注意到
@@ -75,38 +95,66 @@ fun LoginScreen(
             shape = MaterialTheme.shapes.large,
             modifier = Modifier.fillMaxWidth(),
         )
-        when (verdict) {
-            CleartextVerdict.PUBLIC_CLEARTEXT -> {
+        if (normalized != base.trim() && base.isNotBlank()) {
+            Text(
+                L10n.tf(
+                    "将按 " + normalized + " 连接",
+                    "Will connect to " + normalized,
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 10.sp,
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+            )
+        }
+        when {
+            publicCleartextHost -> {
                 Text(
                     L10n.tf(
-                        "该地址在公网使用明文 HTTP。Subsonic 的 token 可被链路上的人截获并长期冒用你的账号，强烈建议改用 HTTPS。",
-                        "This public address uses plain HTTP. Subsonic tokens can be captured on the network and replayed against your account. HTTPS is strongly recommended.",
+                        "该地址在公网使用明文 HTTP。Subsonic 的 token+salt 可被链路上的人截获并重放，等同账号泄露，强烈建议改用 HTTPS。",
+                        "This public address uses plain HTTP. Subsonic token+salt can be captured and replayed by anyone on the network, which is equivalent to account leakage. HTTPS is strongly recommended.",
                     ),
                     color = MaterialTheme.colorScheme.error,
                     fontSize = 11.sp,
                     lineHeight = 16.sp,
                     modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                 )
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 4.dp),
-                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                ) {
-                    Switch(
-                        checked = allowPublicCleartext,
-                        onCheckedChange = {
-                            haptics.toggle(it)
-                            onAllowPublicCleartextChange(it)
+                if (!riskAccepted && !riskExpanded) {
+                    // 默认不展示开关：先看说明，再展开确认
+                    TextButton(
+                        onClick = {
+                            haptics.threshold()
+                            riskExpanded = true
                         },
-                    )
-                    Spacer(Modifier.size(8.dp))
-                    Text(
-                        L10n.tf("我了解风险，仍允许明文 HTTP", "I understand the risk; allow plain HTTP"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 12.sp,
-                    )
+                        modifier = Modifier.padding(top = 0.dp),
+                    ) {
+                        Text(
+                            L10n.t("我了解风险，继续使用明文 HTTP"),
+                            fontSize = 12.sp,
+                        )
+                    }
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 4.dp),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    ) {
+                        Switch(
+                            checked = riskAccepted,
+                            onCheckedChange = { allowed ->
+                                haptics.toggle(allowed)
+                                riskAccepted = allowed
+                                onAllowPublicCleartextChange(allowed)
+                            },
+                        )
+                        Spacer(Modifier.size(8.dp))
+                        Text(
+                            L10n.tf("我了解风险，仍允许明文 HTTP", "I understand the risk; allow plain HTTP"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                        )
+                    }
                 }
             }
-            CleartextVerdict.OK -> if (base.trim().lowercase().startsWith("http://")) {
+            privateCleartext -> {
                 Text(
                     L10n.tf(
                         "HTTP 连接不加密。请仅在可信局域网使用，或为服务器配置 HTTPS。",
@@ -118,7 +166,7 @@ fun LoginScreen(
                     modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                 )
             }
-            CleartextVerdict.INVALID -> Unit
+            else -> Unit
         }
         OutlinedTextField(
             value = user, onValueChange = { user = it }, label = { Text(L10n.t("用户名")) },
@@ -177,7 +225,7 @@ fun LoginScreen(
         Button(
             onClick = {
                 haptics.confirm()
-                onSubmit(ServerConfig(base.trim(), user.trim(), pass))
+                onSubmit(ServerConfig(normalized, user.trim(), pass))
             },
             enabled = !loading && verdict == CleartextVerdict.OK &&
                 user.isNotBlank() && pass.isNotBlank(),

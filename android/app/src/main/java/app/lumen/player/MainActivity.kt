@@ -262,9 +262,6 @@ private fun streamUrl(client: SubsonicClient, t: Track): String =
 private fun App() {
     val ctx = LocalContext.current
     var cfg by remember { mutableStateOf(SettingsStore.load(ctx)) }
-    var allowPublicCleartext by remember {
-        mutableStateOf(app.lumen.player.data.NetworkSettings.allowPublicCleartext(ctx))
-    }
     var accounts by remember { mutableStateOf<List<app.lumen.player.data.Account>>(emptyList()) }
     var activeAccountId by remember { mutableStateOf<String?>(null) }
     var albums by remember { mutableStateOf<List<Album>>(emptyList()) }
@@ -620,10 +617,8 @@ private fun App() {
                     initial = cfg,
                     loading = loading,
                     error = error,
-                    allowPublicCleartext = allowPublicCleartext,
                     onAllowPublicCleartextChange = { enabled ->
-                        allowPublicCleartext = enabled
-                        // 同时更新数据层闸门，保证开关与拦截逻辑永远一致
+                        // 更新数据层闸门，保证登录页的风险确认与拦截逻辑永远一致
                         app.lumen.player.data.NetworkGate.setAllowPublicCleartext(ctx, enabled)
                     },
                     onRequestLocalNetwork = {
