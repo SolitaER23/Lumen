@@ -137,7 +137,6 @@ import app.lumen.player.ui.YoinBar
 import app.lumen.player.ui.HomeScreen
 import app.lumen.player.ui.albumSharedElement
 import app.lumen.player.ui.coverSharedElement
-import app.lumen.player.ui.HomeCache
 import app.lumen.player.ui.LoginScreen
 import app.lumen.player.ui.lumenTypography
 import app.lumen.player.ui.PlayingScreen
@@ -261,6 +260,9 @@ private fun streamUrl(client: SubsonicClient, t: Track): String =
 @Composable
 private fun App() {
     val ctx = LocalContext.current
+    // 曲库内存缓存（专辑曲目 / 首页艺人）与专辑曲目加载：见 LibraryViewModel
+    val libraryVm: app.lumen.player.data.LibraryViewModel =
+        androidx.lifecycle.viewmodel.compose.viewModel()
     var cfg by remember { mutableStateOf(SettingsStore.load(ctx)) }
     var accounts by remember { mutableStateOf<List<app.lumen.player.data.Account>>(emptyList()) }
     var activeAccountId by remember { mutableStateOf<String?>(null) }
@@ -363,8 +365,6 @@ private fun App() {
     // 方向（true = 倒序）与排序方式分开存：方向是用户显式切换的，重复进入页面不能丢
     var albumSortDesc by remember { mutableStateOf(HomeSortStore.albumDescending(ctx)) }
     var artistSortDesc by remember { mutableStateOf(HomeSortStore.artistDescending(ctx)) }
-    val homeCache = remember { HomeCache() }
-    val albumTracksCache = remember { mutableStateMapOf<String, List<Track>>() }
     val saveableStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
 
     fun stateKeyOf(k: NavKey): String = when (k.screen) {
@@ -686,8 +686,7 @@ private fun App() {
         // 先停播并清空队列，避免旧账号的曲目/进度串到新账号
         app.lumen.player.playback.PlaybackEngine.get(ctx).stopAndClear()
         albums = emptyList()
-        albumTracksCache.clear()
-        homeCache.artists = emptyList()
+        libraryVm.clearForAccountSwitch()
         openAlbum = null
         selectedArtist = null
         navStack.clear()
@@ -821,30 +820,13 @@ private fun App() {
                             list = fetched
                         }
                     }
-                    if (list.isNotEmpty()) {
-                        val idx = list.indexOfFirst { it.id == fromAlbumId }
-                        val target = when {
-                            idx < 0 -> null
-                            forward -> list.getOrNull(idx + 1) ?: list.firstOrNull()
-                            else -> list.getOrNull(idx - 1) ?: list.lastOrNull()
-                        }
-                        if (target != null && target.id != fromAlbumId) {
-                            val cached = albumTracksCache[target.id]
-                            val loaded = cached ?: withContext(Dispatchers.IO) {
-                                runCatching { client.tracks(target.id) }.getOrNull()
-                            }
-                            if (!loaded.isNullOrEmpty()) {
-                                if (cached == null) {
-                                    albumTracksCache[target.id] = loaded
-                                    withContext(Dispatchers.IO) {
-                                        runCatching {
-                                            app.lumen.player.data.AlbumTracksCache.save(ctx, target.id, loaded)
-                                        }
-                                    }
-                                }
-                                tracks = loaded
-                                targetId = target.id
-                            }
+                    val target = app.lumen.player.data.neighborAlbum(list, fromAlbumId, forward)
+                    if (target != null) {
+                        // 内存缓存 → 磁盘缓存 → 网络；失败时 loadAlbumTracks 返回缓存或 null
+                        val loaded = libraryVm.loadAlbumTracks(target.id, client).orEmpty()
+                        if (loaded.isNotEmpty()) {
+                            tracks = loaded
+                            targetId = target.id
                         }
                     }
                 } finally {
@@ -1334,7 +1316,7 @@ private fun App() {
                                     albumSortDesc = descending
                                 }
                             },
-                            cache = homeCache,
+                            cache = libraryVm.homeCache,
                         )
                     } else {
                         val album = key.album
@@ -1350,39 +1332,18 @@ private fun App() {
                                 app.lumen.player.data.AlbumResumeStore.get(ctx, album.id)
                             }
                         }
-                        val albumTracks = albumTracksCache[album.id]
+                        val albumTracks = libraryVm.albumTracks[album.id]
                         if (albumTracks == null) {
                             LaunchedEffect(album.id) {
-                                val cached = withContext(Dispatchers.IO) {
-                                    app.lumen.player.data.AlbumTracksCache.load(ctx, album.id)
-                                }
-                                if (cached != null && albumTracksCache[album.id] == null) {
-                                    albumTracksCache[album.id] = cached
-                                }
-                                val fetched = try {
-                                    withContext(Dispatchers.IO) { client.tracks(album.id) }.also {
-                                        app.lumen.player.util.Logx.i(
-                                            "LumenAlbum",
-                                            "album=${album.id} tracks=${it.size} discs=${it.map { t -> t.disc }.distinct()}",
-                                        )
-                                    }
-                                } catch (e: Exception) {
+                                libraryVm.loadAlbumTracks(album.id, client) { e ->
                                     android.util.Log.e("LumenAlbum", "album=${album.id} fetch failed", e)
-                                    if (cached == null) error = e.message
-                                    emptyList()
-                                }
-                                // 不要把空结果缓存下来：否则一次网络抖动会让这张专辑一直空白
-                                if (fetched.isNotEmpty()) {
-                                    albumTracksCache[album.id] = fetched
-                                    withContext(Dispatchers.IO) {
-                                        app.lumen.player.data.AlbumTracksCache.save(ctx, album.id, fetched)
-                                    }
+                                    error = e.message
                                 }
                             }
                         }
                         AlbumScreen(
                             album = album,
-                            tracks = albumTracksCache[album.id].orEmpty(),
+                            tracks = libraryVm.albumTracks[album.id].orEmpty(),
                             downloadedTrackIds = downloadedTrackIds,
                             downloadingTrackIds = downloadingTrackIds,
                             coverUrl = client.coverUrl(album.coverId),
@@ -1396,14 +1357,14 @@ private fun App() {
                             onBack = { goBack() },
                             onToggle = { playback.toggle() },
                             onContinue = { start, pos ->
-                                val list = albumTracksCache[album.id].orEmpty()
+                                val list = libraryVm.albumTracks[album.id].orEmpty()
                                 if (list.isNotEmpty()) {
                                     playback.play(list, start, album.id, startPositionMs = pos)
                                     playback.tick()
                                 }
                             },
                             onShuffle = {
-                                val list = albumTracksCache[album.id].orEmpty()
+                                val list = libraryVm.albumTracks[album.id].orEmpty()
                                 if (list.isNotEmpty()) {
                                     playback.playShuffled(list, album.id)
                                     playback.tick()
@@ -1427,7 +1388,7 @@ private fun App() {
                                 albums.firstOrNull { it.id == id }?.let { navigate(NavKey(1, it)) }
                             },
                             onPlay = { start ->
-                                val list = albumTracksCache[album.id].orEmpty()
+                                val list = libraryVm.albumTracks[album.id].orEmpty()
                                 if (list.isNotEmpty()) {
                                     playback.play(list, start, album.id)
                                     playback.tick()
