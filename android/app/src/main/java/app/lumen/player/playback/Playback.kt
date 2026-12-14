@@ -331,6 +331,84 @@ class Playback(private val ctx: Context) {
         play(tracks.shuffled(), 0, album)
     }
 
+    /**
+     * 队列页：把第 [from] 首拖到第 [to] 首。
+     *
+     * 同时更新内存队列与 ExoPlayer 播放列表（Media3 的 moveMediaItems 在随机模式下会一并维护
+     * 随机顺序）。冷启动恢复态播放器还没装载媒体项，只改内存队列，等 toggle() 时按新顺序装载。
+     */
+    fun moveQueueItem(from: Int, to: Int) {
+        if (from == to) return
+        if (from !in queue.indices || to !in queue.indices) return
+        val loaded = player.mediaItemCount == queue.size
+        val list = queue.toMutableList()
+        list.add(to, list.removeAt(from))
+        queue = list
+        if (loaded) {
+            player.moveMediaItem(from, to)
+            index = player.currentMediaItemIndex
+        } else {
+            index = indexAfterMove(index, from, to)
+        }
+        persistQueue()
+    }
+
+    /**
+     * 队列页：移除第 [at] 首。
+     *
+     * 移除正在播的那首时交给 ExoPlayer 自己接下一首（删的是最后一首则回上一首/播放结束）；
+     * 冷启动恢复态只改内存队列并修正当前下标。
+     */
+    fun removeQueueItem(at: Int) {
+        if (at !in queue.indices) return
+        val loaded = player.mediaItemCount == queue.size
+        val sizeBefore = queue.size
+        val wasCurrent = at == index
+        val list = queue.toMutableList()
+        list.removeAt(at)
+        queue = list
+        if (loaded) {
+            player.removeMediaItem(at)
+            index = if (queue.isEmpty()) -1 else player.currentMediaItemIndex
+        } else {
+            index = indexAfterRemove(index, at, sizeBefore)
+        }
+        if (queue.isEmpty()) {
+            albumId = null
+            positionMs = 0L
+            durationMs = 0L
+            resumePosition = 0L
+            savedQueueSignature = null
+            runCatching { PlaybackStateStore.clear(ctx) }
+            return
+        }
+        if (wasCurrent) {
+            // 当前曲目被删：进度归零（已装载时 ExoPlayer 已切到新的当前曲目，位置同样从 0 开始）
+            positionMs = if (loaded) player.currentPosition.coerceAtLeast(0L) else 0L
+            durationMs = 0L
+            resumePosition = 0L
+        }
+        persistQueue()
+    }
+
+    /** 队列页：直接跳到第 [at] 首并开始播放。 */
+    fun playAt(at: Int) {
+        if (at !in queue.indices) return
+        if (player.mediaItemCount != queue.size) {
+            // 冷启动恢复态：播放器还没装载队列，走完整装载流程
+            play(queue, at, albumId ?: "")
+            return
+        }
+        switchWithFade {
+            coverDirection = if (at >= index) 1 else -1
+            player.seekTo(at, 0L)
+            player.play()
+            index = at
+            positionMs = 0L
+            durationMs = 0L
+        }
+    }
+
     fun toggle() {
         // 用 hasPlayIntent 而不是 player.isPlaying：缓冲中再点也要暂停，
         // 否则会重复调用 play()，用户看到的是「暂停键点不动」。
@@ -429,6 +507,17 @@ class Playback(private val ctx: Context) {
         savedQueueSignature = sig
         runCatching { PlaybackStateStore.saveQueue(ctx, queue, index, albumId) }
         runCatching { PlaybackStateStore.savePosition(ctx, positionMs) }
+    }
+
+    /**
+     * 队列结构变化（排序 / 移除）后立即落盘。
+     * saveState() 的签名只看「长度 + 专辑 + 当前下标」，同长度的排序变化会被当成"没变"跳过，
+     * 所以这里先清掉签名强制写一次。
+     */
+    private fun persistQueue() {
+        savedQueueSignature = null
+        saveState()
+        rememberResume(force = true)
     }
 
     /** 只写进度（播放中每 3 秒一次）。 */

@@ -88,6 +88,8 @@ fun PlayingScreen(
     lyricsLoading: Boolean = false,
     /** 点歌词按钮 → 进全屏歌词页 */
     onOpenLyrics: () -> Unit = {},
+    /** 顶栏「播放队列」按钮 → 队列页 */
+    onOpenQueue: () -> Unit = {},
     playMode: app.lumen.player.playback.PlayMode = app.lumen.player.playback.PlayMode.LIST,
     onCyclePlayMode: () -> Unit = {},
     coverDirection: Int = 1,
@@ -115,6 +117,22 @@ fun PlayingScreen(
             LumenTopBar(
                 title = L10n.t("正在播放"),
                 onBack = onBack,
+                actions = {
+                    IconButton(
+                        onClick = {
+                            haptics.navigate()
+                            onOpenQueue()
+                        },
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            YoinSymbols.Queue,
+                            contentDescription = L10n.t("播放队列"),
+                            tint = scheme.onSurface,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                },
             )
         },
     ) { inner ->

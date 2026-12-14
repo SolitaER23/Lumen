@@ -141,6 +141,7 @@ import app.lumen.player.ui.HomeCache
 import app.lumen.player.ui.LoginScreen
 import app.lumen.player.ui.lumenTypography
 import app.lumen.player.ui.PlayingScreen
+import app.lumen.player.ui.QueueScreen
 import app.lumen.player.ui.SettingsScreen
 import app.lumen.player.ui.schemeFromCover
 import com.gpo.yoin.symbols.YoinSymbols
@@ -1281,12 +1282,22 @@ private fun App() {
                             if (!playback.playIntent) playback.toggle()
                         },
                     )
+                    key.screen == 16 -> QueueScreen(
+                        queue = playback.queue,
+                        currentIndex = playback.index,
+                        playMode = playback.playMode,
+                        onBack = { goBack() },
+                        onPlayAt = { playback.playAt(it) },
+                        onRemove = { playback.removeQueueItem(it) },
+                        onMove = { from, to -> playback.moveQueueItem(from, to) },
+                    )
                     key.screen == 2 -> PlayingScreen(
                         coverKey = playerCoverKey,
                         albumName = current?.album?.takeIf { it.isNotBlank() } ?: (key.album?.name ?: ""),
                         lyrics = lyrics,
                         lyricsLoading = lyricsLoading,
                         onOpenLyrics = { navigate(NavKey(14, openAlbum)) },
+                        onOpenQueue = { navigate(NavKey(16, openAlbum)) },
                         playMode = playback.playMode,
                         onCyclePlayMode = { playback.cyclePlayMode() },
                         coverDirection = playback.coverDirection,
