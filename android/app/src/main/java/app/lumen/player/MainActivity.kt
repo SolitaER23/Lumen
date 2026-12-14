@@ -794,9 +794,16 @@ private fun App() {
         performBack()
     }
 
+    // 播放器低频状态（队列/当前曲目/播放意图/模式/方向/时长）由 PlayerViewModel 暴露为 StateFlow；
+    // 高频 positionMs 仍直接读 Playback 的 snapshot state（进度条在绘制阶段读取，不触发整页重组）。
+    val playerVm: app.lumen.player.playback.PlayerViewModel =
+        androidx.lifecycle.viewmodel.compose.viewModel()
+    val playerState by playerVm.state.collectAsState()
+    val current = playerState.current
+
     // 全进程唯一播放器：Activity 与前台服务（通知/锁屏）共用
     val playback = remember(client) {
-        PlaybackEngine.get(ctx).also { p ->
+        playerVm.playback.also { p ->
             // 已下载音频直接读本地文件（MediaCache 对 file:// 会绕过流缓存），否则走网络流
             p.urlFor = { t -> Downloads.localAudioUrl(ctx, t.id) ?: streamUrl(client, t) }
             p.transcodeUrl = { t -> client.streamUrl(t.id) + "&format=mp3&maxBitRate=320" }
@@ -849,7 +856,7 @@ private fun App() {
     }
     // 冷启动恢复上次队列与进度（保持暂停，不自动播放）
     LaunchedEffect(loggedIn, playback) {
-        if (loggedIn && playback.queue.isEmpty()) {
+        if (loggedIn && playerState.queue.isEmpty()) {
             val saved = withContext(Dispatchers.IO) { app.lumen.player.playback.PlaybackStateStore.load(ctx) }
             if (saved != null && saved.tracks.isNotEmpty()) {
                 playback.restore(saved.tracks, saved.index, saved.positionMs, saved.albumId)
@@ -866,8 +873,8 @@ private fun App() {
     }
 
     // 换歌自动加载歌词（播放页下方常驻显示）
-    LaunchedEffect(playback.current?.id) {
-        val tr = playback.current
+    LaunchedEffect(current?.id) {
+        val tr = current
         if (lyricsTrackId != tr?.id) {
             lyrics = null
             lyricsTrackId = tr?.id
@@ -908,16 +915,16 @@ private fun App() {
         }
     }
 
-    LaunchedEffect(playback.playing) {
-        while (playback.playing) {
+    LaunchedEffect(playerState.playing) {
+        while (playerState.playing) {
             playback.tick()
             delay(250)
         }
     }
     // 播放上报：Now Playing + 达到一半/4 分钟时 submission（Navidrome Stat 靠它记账）
-    LaunchedEffect(playback.current?.id, playback.playing) {
-        val tr = playback.current
-        if (playback.playing && tr != null && nowPlayingId != tr.id) {
+    LaunchedEffect(current?.id, playerState.playing) {
+        val tr = current
+        if (playerState.playing && tr != null && nowPlayingId != tr.id) {
             nowPlayingId = tr.id
             withContext(Dispatchers.IO) {
                 val r = runCatching { client.scrobble(tr.id, submission = false) }
@@ -927,10 +934,10 @@ private fun App() {
     }
     // positionMs 每 250ms 变一次：把它当 LaunchedEffect 的 key，等于每秒重建 4 次协程 job。
     // 改成 key 只看「哪首歌 / 是否在播」，进度用 snapshotFlow 观察，只在跨过阈值时触发一次。
-    LaunchedEffect(playback.playing, playback.current?.id) {
-        val tr = playback.current ?: return@LaunchedEffect
-        if (!playback.playing || scrobbledId == tr.id) return@LaunchedEffect
-        val duration = playback.durationMs.takeIf { it > 0 } ?: (tr.seconds * 1000L)
+    LaunchedEffect(playerState.playing, current?.id) {
+        val tr = current ?: return@LaunchedEffect
+        if (!playerState.playing || scrobbledId == tr.id) return@LaunchedEffect
+        val duration = playerState.durationMs.takeIf { it > 0 } ?: (tr.seconds * 1000L)
         val threshold = if (duration > 0) minOf(duration / 2, 240_000L) else 120_000L
         snapshotFlow { playback.positionMs }.firstOrNull { it >= threshold } ?: return@LaunchedEffect
         scrobbledId = tr.id
@@ -939,8 +946,6 @@ private fun App() {
             app.lumen.player.util.Logx.i("LumenScrobble", "submit ${tr.id} ok=${r.isSuccess} err=${r.exceptionOrNull()?.message}")
         }
     }
-    val current = playback.current
-
     // 登录/切换账号后恢复上次未完成的下载（进程被杀、重启后继续；.part 会续传）
     LaunchedEffect(loggedIn, cfg) {
         if (loggedIn) {
@@ -1236,9 +1241,9 @@ private fun App() {
                         lyrics = lyrics,
                         lyricsLoading = lyricsLoading,
                         positionProvider = { playback.positionMs },
-                        durationMs = playback.durationMs.takeIf { it > 0 }
+                        durationMs = playerState.durationMs.takeIf { it > 0 }
                             ?: ((current?.seconds ?: 0) * 1000L),
-                        playing = playback.playIntent,
+                        playing = playerState.playIntent,
                         onBack = { goBack() },
                         onToggle = { playback.toggle() },
                         onPrev = { playback.prev() },
@@ -1247,13 +1252,13 @@ private fun App() {
                         onSeekPlay = { ms ->
                             playback.seekTo(ms)
                             // 与播放页一致：缓冲中不要重复 play()，只有确实没在播时才启动
-                            if (!playback.playIntent) playback.toggle()
+                            if (!playerState.playIntent) playback.toggle()
                         },
                     )
                     key.screen == 16 -> QueueScreen(
-                        queue = playback.queue,
-                        currentIndex = playback.index,
-                        playMode = playback.playMode,
+                        queue = playerState.queue,
+                        currentIndex = playerState.index,
+                        playMode = playerState.playMode,
                         onBack = { goBack() },
                         onPlayAt = { playback.playAt(it) },
                         onRemove = { playback.removeQueueItem(it) },
@@ -1266,19 +1271,19 @@ private fun App() {
                         lyricsLoading = lyricsLoading,
                         onOpenLyrics = { navigate(NavKey(14, openAlbum)) },
                         onOpenQueue = { navigate(NavKey(16, openAlbum)) },
-                        playMode = playback.playMode,
+                        playMode = playerState.playMode,
                         onCyclePlayMode = { playback.cyclePlayMode() },
-                        coverDirection = playback.coverDirection,
+                        coverDirection = playerState.coverDirection,
                         onSeekPlay = { ms ->
                             playback.seekTo(ms)
                             // 缓冲中拖动进度条不要重复 play()；只有确实没在播时才启动
-                            if (!playback.playIntent) playback.toggle()
+                            if (!playerState.playIntent) playback.toggle()
                         },
                         track = current,
                         coverUrl = current?.let { client.coverUrl(it.albumId, 600) } ?: "",
                         positionMsProvider = { playback.positionMs },
-                        durationMs = playback.durationMs.takeIf { it > 0 } ?: ((current?.seconds ?: 0) * 1000L),
-                        playing = playback.playIntent,
+                        durationMs = playerState.durationMs.takeIf { it > 0 } ?: ((current?.seconds ?: 0) * 1000L),
+                        playing = playerState.playIntent,
                         onBack = { goBack() },
                         onToggle = { playback.toggle() },
                         onPrev = { playback.prev() },
@@ -1357,7 +1362,7 @@ private fun App() {
                             currentTrackId = current?.id,
                             // 按钮状态完全由播放器推导：playing 来自 ExoPlayer 回调，
                             // 专辑归属用当前曲目的 albumId（搜索队列里播本专辑曲目也算）
-                            isPlaying = playback.playIntent,
+                            isPlaying = playerState.playIntent,
                             isCurrentAlbum = isThisAlbumCurrent,
                             resumeTrackId = albumResume?.trackId,
                             resumePositionMs = albumResume?.positionMs ?: 0L,
@@ -1381,7 +1386,7 @@ private fun App() {
                             onDownloadAll = { list ->
                                 Downloads.downloadTracks(ctx, list, client)
                             },
-                            playMode = playback.playMode,
+                            playMode = playerState.playMode,
                             // 曲目长按菜单
                             onDownloadTrack = { t -> Downloads.downloadTracks(ctx, listOf(t), client) },
                             onRemoveDownload = { t ->
@@ -1413,7 +1418,7 @@ private fun App() {
             Box(Modifier.fillMaxSize()) {
                 // 全应用唯一背景：页面自己不再画底，转场时背景不会被"重新淡入"
                 val sharedMotion = app.lumen.player.ui.rememberBackdropMotion(
-                    active = playback.playing && !powerSave.value,
+                    active = playerState.playing && !powerSave.value,
                 )
                 app.lumen.player.ui.ExpressiveBackdrop(
                     Modifier.matchParentSize(),
@@ -1576,13 +1581,13 @@ private fun App() {
                                 // 只在「有歌 + 时长已知」时显示进度环（这两个都是低频状态），
                                 // 进度本身用 lambda 交给进度环在绘制阶段读。
                                 showProgress = current != null &&
-                                    (playback.durationMs > 0L || (current?.seconds ?: 0) > 0),
+                                    (playerState.durationMs > 0L || (current?.seconds ?: 0) > 0),
                                 progressProvider = {
                                     val total = playback.durationMs.takeIf { d -> d > 0 }
                                         ?: ((current?.seconds ?: 0) * 1000L)
                                     if (total > 0) playback.positionMs.toFloat() / total else null
                                 },
-                                playing = playback.playIntent,
+                                playing = playerState.playIntent,
                                 enabled = current != null,
                                 onOpenPlayer = {
                                     // 封面连续性的来源判断：
