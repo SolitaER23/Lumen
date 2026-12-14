@@ -670,33 +670,17 @@ private fun App() {
     val coverOf = remember(client) { { id: String -> client.coverUrl(id) } }
     val scope = rememberCoroutineScope()
 
-    // 下载快照：全应用同一份 StateFlow。这里按当前账号作用域派生三个"结果型"状态，
-    // 只有真正影响界面的值变化（某首下载完成/被删除）才让首页与设置页重组；
-    // 字节级进度每 250ms 变化，但不会把 HashSet/计数重新发一遍。
-    val downloadEntries by Downloads.entries.collectAsState()
+    // 下载界面状态由 DownloadViewModel 从 Downloads.entries + 当前账号作用域派生
+    // （派生逻辑在 DownloadUiState.from，JVM 单测覆盖）；这里只在切换账号时更新作用域。
+    val downloadVm: app.lumen.player.downloads.DownloadViewModel =
+        androidx.lifecycle.viewmodel.compose.viewModel()
     val downloadScope = remember(cfg, activeAccountId) { Downloads.scopeOf(SettingsStore.identity(ctx)) }
-    val downloadedTrackIds by remember(downloadScope) {
-        androidx.compose.runtime.derivedStateOf {
-            downloadEntries.filter { it.scope == downloadScope && it.downloaded }
-                .mapTo(HashSet()) { it.trackId }
-        }
-    }
-    val downloadingTrackIds by remember(downloadScope) {
-        androidx.compose.runtime.derivedStateOf {
-            downloadEntries.filter { it.scope == downloadScope && it.active && !it.waitingForWifi }
-                .mapTo(HashSet()) { it.trackId }
-        }
-    }
-    val downloadCount by remember(downloadScope) {
-        androidx.compose.runtime.derivedStateOf {
-            downloadEntries.count { it.scope == downloadScope && it.downloaded }
-        }
-    }
-    val downloadBytes by remember(downloadScope) {
-        androidx.compose.runtime.derivedStateOf {
-            downloadEntries.filter { it.scope == downloadScope }.sumOf { it.totalResourceBytes }
-        }
-    }
+    LaunchedEffect(downloadScope) { downloadVm.setScope(downloadScope) }
+    val downloadState by downloadVm.state.collectAsState()
+    val downloadedTrackIds = downloadState.downloadedTrackIds
+    val downloadingTrackIds = downloadState.downloadingTrackIds
+    val downloadCount = downloadState.downloadCount
+    val downloadBytes = downloadState.downloadBytes
 
     fun reloadForAccount(c: ServerConfig) {
         // 先停播并清空队列，避免旧账号的曲目/进度串到新账号
@@ -1433,7 +1417,7 @@ private fun App() {
                             // 曲目长按菜单
                             onDownloadTrack = { t -> Downloads.downloadTracks(ctx, listOf(t), client) },
                             onRemoveDownload = { t ->
-                                downloadEntries.firstOrNull { it.scope == downloadScope && it.trackId == t.id }
+                                Downloads.entries.value.firstOrNull { it.scope == downloadScope && it.trackId == t.id }
                                     ?.let { Downloads.removeEntry(ctx, it) }
                             },
                             onPlayNext = { t -> playback.playNext(t) },
