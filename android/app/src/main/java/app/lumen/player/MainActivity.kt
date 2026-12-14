@@ -142,6 +142,7 @@ import app.lumen.player.ui.lumenTypography
 import app.lumen.player.ui.PlayingScreen
 import app.lumen.player.ui.QueueScreen
 import app.lumen.player.ui.SettingsScreen
+import app.lumen.player.ui.SettingsRoute
 import app.lumen.player.ui.schemeFromCover
 import com.gpo.yoin.symbols.YoinSymbols
 import com.gpo.yoin.symbols.rememberPlayPauseSymbolPainter
@@ -278,15 +279,19 @@ private fun App() {
     var screen by remember { mutableStateOf(0) }
     var scheme by remember { mutableStateOf(FallbackScheme) }
     val animatedScheme = app.lumen.player.ui.rememberAnimatedColorScheme(scheme)
-    var contrast by remember { mutableFloatStateOf(app.lumen.player.data.Appearance.contrast(ctx)) }
-    var themeMode by remember { mutableStateOf(app.lumen.player.data.Appearance.themeMode(ctx)) }
-    var paletteStyle by remember { mutableStateOf(app.lumen.player.data.Appearance.paletteStyle(ctx)) }
-    var amoledOn by remember { mutableStateOf(app.lumen.player.data.Appearance.amoled(ctx)) }
-    var gradientOn by remember { mutableStateOf(app.lumen.player.data.Appearance.gradientTheme(ctx)) }
-    var materialYouOn by remember { mutableStateOf(app.lumen.player.data.Appearance.materialYou(ctx)) }
-    var pinnedAlbumId by remember { mutableStateOf(app.lumen.player.data.Appearance.pinnedAlbum(ctx)) }
+    // 外观设置（对比度/主题/配色/触感/淡入淡出/锁色）统一由 AppearanceViewModel 持有：
+    // 设置页改值即落盘，主题计算与设置页读同一份 StateFlow。
+    val appearanceVm: app.lumen.player.data.AppearanceViewModel =
+        androidx.lifecycle.viewmodel.compose.viewModel()
+    val contrast by appearanceVm.contrast.collectAsState()
+    val themeMode by appearanceVm.themeMode.collectAsState()
+    val paletteStyle by appearanceVm.paletteStyle.collectAsState()
+    val amoledOn by appearanceVm.amoled.collectAsState()
+    val gradientOn by appearanceVm.gradientTheme.collectAsState()
+    val materialYouOn by appearanceVm.materialYou.collectAsState()
+    val pinnedAlbumId by appearanceVm.pinnedAlbumId.collectAsState()
     // 触感反馈总开关：默认开；关掉后所有调用点立刻静音（不需要重启）
-    var hapticsOn by remember { mutableStateOf(app.lumen.player.data.Appearance.haptics(ctx)) }
+    val hapticsOn by appearanceVm.haptics.collectAsState()
     var paletteStatus by remember { mutableStateOf("") }
     // 省电模式：用系统广播取代「每 5 秒轮询」。轮询会永久占一个协程，且在系统最省电的时候
     // 仍然定时唤醒主线程；广播只在真的切换时回调。
@@ -347,7 +352,7 @@ private fun App() {
         amoled = amoledOn,
         gradient = gradientOn,
     )
-    var fadeMs by remember { mutableLongStateOf(app.lumen.player.data.Appearance.fadeMs(ctx)) }
+    val fadeMs by appearanceVm.fadeMs.collectAsState()
     var langMode by remember { mutableStateOf(app.lumen.player.util.L10n.mode(ctx)) }
     var showOnboarding by remember { mutableStateOf(!app.lumen.player.data.Onboarding.completed(ctx)) }
     var legalAccepted by remember { mutableStateOf(app.lumen.player.data.Legal.accepted(ctx)) }
@@ -1123,94 +1128,29 @@ private fun App() {
                     key.screen == 11 -> app.lumen.player.ui.ChangelogScreen(
                         onBack = { goBack() },
                     )
-                    key.screen == 3 -> SettingsScreen(
+                    key.screen == 3 -> SettingsRoute(
                         cfg = cfg,
                         accounts = accounts,
                         activeAccountId = activeAccountId,
+                        downloadCount = downloadCount,
+                        downloadBytes = downloadBytes,
+                        paletteStatus = paletteStatus,
+                        langMode = langMode,
+                        currentTrack = current,
                         onSwitchAccount = { switchAccount(it) },
                         onAddAccount = { base, user, password -> addAccount(base, user, password) },
                         onRemoveAccount = { removeAccount(it) },
                         onOpenLicenses = { navigate(NavKey(9, null)) },
-                        versionName = BuildConfig.VERSION_NAME,
-                        contrast = contrast,
-                        onContrast = { v ->
-                            contrast = v
-                            app.lumen.player.data.Appearance.setContrast(ctx, v)
-                        },
-                        themeMode = themeMode,
-                        onThemeMode = {
-                            themeMode = it
-                            app.lumen.player.data.Appearance.setThemeMode(ctx, it)
-                        },
-                        paletteStyle = paletteStyle,
-                        onPaletteStyle = {
-                            paletteStyle = it
-                            app.lumen.player.data.Appearance.setPaletteStyle(ctx, it)
-                        },
-                        hapticsOn = hapticsOn,
-                        onHaptics = {
-                            hapticsOn = it
-                            app.lumen.player.data.Appearance.setHaptics(ctx, it)
-                        },
-                        amoled = amoledOn,
-                        onAmoled = {
-                            amoledOn = it
-                            app.lumen.player.data.Appearance.setAmoled(ctx, it)
-                        },
-                        gradientTheme = gradientOn,
-                        onGradientTheme = {
-                            gradientOn = it
-                            app.lumen.player.data.Appearance.setGradientTheme(ctx, it)
-                        },
-                        materialYou = materialYouOn,
-                        onMaterialYou = {
-                            materialYouOn = it
-                            app.lumen.player.data.Appearance.setMaterialYou(ctx, it)
-                        },
-                        pinned = pinnedAlbumId != null,
-                        paletteStatus = paletteStatus,
-                        onPinColor = {
-                            val t = current
-                            if (t != null) {
-                                app.lumen.player.data.Appearance.setPinned(
-                                    ctx,
-                                    t.albumId,
-                                    listOf(
-                                        scheme.primary.toArgb(),
-                                        scheme.secondary.toArgb(),
-                                        scheme.tertiary.toArgb(),
-                                    ),
-                                )
-                                pinnedAlbumId = t.albumId
-                            }
-                        },
-                        onUnpinColor = {
-                            app.lumen.player.data.Appearance.clearPinned(ctx)
-                            pinnedAlbumId = null
-                        },
-                        fadeMs = fadeMs,
-                        langMode = langMode,
-                        onLangMode = { mode ->
-                            app.lumen.player.util.L10n.setMode(ctx, mode)
-                            langMode = mode
-                        },
-                        onFadeMs = { v ->
-                            fadeMs = v
-                            app.lumen.player.data.Appearance.setFadeMs(ctx, v)
-                        },
                         onClearLocalData = { clearLocalData() },
                         onOpenGuide = { showOnboarding = true },
                         onOpenChangelog = { navigate(NavKey(11, null)) },
                         onOpenPrivacy = { navigate(NavKey(12, null)) },
                         onOpenTerms = { navigate(NavKey(13, null)) },
                         onOpenDownloads = { navigate(NavKey(15, null)) },
-                        downloadCount = downloadCount,
-                        downloadBytes = downloadBytes,
-                        onClearSongCache = {
-                            withContext(Dispatchers.IO) { MediaCache.clearAllCache(ctx) }
+                        onLangMode = { mode ->
+                            app.lumen.player.util.L10n.setMode(ctx, mode)
+                            langMode = mode
                         },
-                        onClearImageCache = { withContext(Dispatchers.IO) { MediaCache.clearImageCache(ctx) } },
-                        onClearLyricsCache = { withContext(Dispatchers.IO) { app.lumen.player.data.LyricsCache.clear(ctx) } },
                         onBack = { goBack() },
                         onLogout = {
                             // 登出 = 断开当前连接：停播、清队列与凭据，但保留账号列表与外观偏好
