@@ -49,10 +49,10 @@ cd android
 | 阶段 | 项数 | 已完成 | 状态 |
 | --- | --- | --- | --- |
 | P0 体验与存储 | 6 | 5 | 🔄 进行中 |
-| P1 架构与工程 | 7 | 2 | 🔄 进行中 |
+| P1 架构与工程 | 7 | 3 | 🔄 进行中 |
 | P2 功能补齐 | 6 | 0 | ⏳ 未开始 |
 | P3 规模化与平台 | 7 | 0 | ⏳ 未开始 |
-| **合计** | **26** | **7** | |
+| **合计** | **26** | **8** | |
 
 ---
 
@@ -219,10 +219,10 @@ Navigation 3 评估：现有 NavKey + 手写栈已够用，迁移收益主要是
 
 ### P1-3 WorkManager 接管下载队列（C）
 
-- [ ] 下载任务改为 `WorkManager`（约束：仅 Wi-Fi / 需联网 / 不低电量）
-- [ ] 进程被杀、重启、离线转在线后自动续跑（不再依赖"打开 App"）
-- [ ] 前台服务通知保留（WorkManager `setForeground`）
-- [ ] 单测：约束满足/不满足时的排队与重试
+- [x] 下载任务改为 `WorkManager`（约束：仅 Wi-Fi / 需联网 / 不低电量）
+- [x] 进程被杀、重启、离线转在线后自动续跑（不再依赖"打开 App"）
+- [x] 前台服务通知保留（WorkManager `setForeground`）
+- [x] 单测：约束满足/不满足时的排队与重试
 
 **进度（2026-12-14，`2363e11`，第 1 步）**：`downloads/DownloadWork.kt` —— 唯一工作 `download-resume`
 （DownloadResumeWorker，CoroutineWorker）+ 约束 CONNECTED / 仅 Wi-Fi 时 UNMETERED / 电池不低 + 30s 指数退避；
@@ -231,10 +231,13 @@ Navigation 3 评估：现有 NavKey + 手写栈已够用，迁移收益主要是
 移除一首后点「下载这首」→ jobscheduler 出现 DownloadResumeWorker 且 `Unsatisfied constraints: CONNECTIVITY`；
 重新开 Wi-Fi 后数秒内自动完成、恢复「已下载」徽标；已恢复开关与 Wi-Fi。
 
-剩余：① worker 需要 `setForeground`（WorkManager 前台通知，复用 lumen_downloads 渠道与进度文案，
-避免后台恢复时无通知/受前台服务启动限制）；② 进程被杀 / 设备重启后的续跑实测（WorkManager 持久化 job 已具备
-但未实测）；③ 是否让 worker 直接承担下载循环（当前传输仍由 Downloads 协程 + DownloadService 前台服务执行，
-worker 作为持久化恢复/约束调度层）。
+**第 2 步（`5c24241`）**：worker `setForeground`（独立通知 id 1003、复用 lumen_downloads 渠道）；Manifest 合并
+`SystemForegroundService`（`dataSync` 类型）。真机：仅 Wi-Fi 开 + 关 Wi-Fi 排队一首 → 回桌面、停止
+PlaybackService 后 `am kill` 杀掉进程（pid 消失）→ 打开 Wi-Fi 后进程被 WorkManager 自动拉起（未打开 App）、
+任务完成 → 再开 App 专辑页恢复且行内「已下载」；已恢复开关与 Wi-Fi。
+**实现选择**：传输循环仍由现有 `Downloads` 协程 + `DownloadService` 前台进度通知执行（保留并发 2/断点续传/
+进度更新），WorkManager 负责约束、持久化恢复与后台保活；设备重启依靠 WorkManager 持久化 job 重排（未做重启实测）。
+**单测**：`DownloadWorkPolicy`（约束策略）+ `DownloadLogic.hasPendingWork`（worker 等待/重试判定）。
 
 **依据**：`Downloads.resume()` 只在启动/登录时调用；无 WorkManager 依赖
 **验收**：下载 10 首途中强杀 App，重新联网后自动完成剩余
@@ -424,3 +427,4 @@ worker 作为持久化恢复/约束调度层）。
 | 5 | P0-5 公网强制 HTTPS | 2026-12-14 | 未发布 | `f8cfa3b` | 登录页按地址确认 + normalizeBase；IPv6/端口单测；登录页 UI 待人工走查 |
 | 6 | P1-1 状态外提 | 2026-12-14 | 未发布 | `3002403`…`bda7706` | Download/Library/Player/Appearance VM + SettingsRoute + AuthRoutes + PageTransitions + AppScreens；MainActivity 约 1524 → 1191 行；行数目标调整见 P1-1 备注 |
 | 7 | P1-2 导航状态持久化 | 2026-12-14 | 未发布 | `5eece4c` | NavSnapshot JSON + rememberSaveable；「不保留活动」下专辑页恢复、返回回首页；NavStateTest 4 个 |
+| 8 | P1-3 WorkManager 下载恢复 | 2026-12-14 | 未发布 | `2363e11` + `5c24241` | DownloadResumeWorker（约束/退避/前台通知）；杀进程后开 Wi-Fi 自动续跑；传输仍由 Downloads+FGS 执行 |
