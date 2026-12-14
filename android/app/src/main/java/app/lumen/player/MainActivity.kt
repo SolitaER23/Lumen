@@ -279,9 +279,13 @@ private fun App() {
     var loggedIn by remember { mutableStateOf(false) }
     var offline by remember { mutableStateOf(false) }
     var loginNonce by remember { mutableStateOf(0) }
-    var openAlbum by remember { mutableStateOf<Album?>(null) }
+    // 进程死亡恢复（P1-2）：当前页 / 专辑 / 艺人 / 返回栈编码为 JSON 存进 saved state
+    // （rememberSaveable = SavedStateRegistry，不写磁盘；冷启动或划掉任务后仍从首页开始）
+    val savedNav = rememberSaveable { mutableStateOf<String?>(null) }
+    val restoredNav = remember { savedNav.value?.let { decodeNavSnapshot(it) } }
+    var openAlbum by remember { mutableStateOf(restoredNav?.album) }
     // 0 = 首页, 1 = 专辑页, 2 = 播放页
-    var screen by remember { mutableStateOf(0) }
+    var screen by remember { mutableStateOf(restoredNav?.screen ?: 0) }
     var scheme by remember { mutableStateOf(FallbackScheme) }
     val animatedScheme = app.lumen.player.ui.rememberAnimatedColorScheme(scheme)
     // 外观设置（对比度/主题/配色/触感/淡入淡出/锁色）统一由 AppearanceViewModel 持有：
@@ -364,7 +368,7 @@ private fun App() {
     var legalDoc by remember { mutableStateOf<String?>(null) }
     var termsRead by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var privacyRead by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    var selectedArtist by remember { mutableStateOf<Artist?>(null) }
+    var selectedArtist by remember { mutableStateOf(restoredNav?.artistOrNull()) }
     // 每次从艺人列表/搜索前向进入艺人页时 +1：入场动画按"这一次进入"重放，
     // 但从专辑页/播放页返回时序号不变，因而不会重播（T-017）。
     val artistEntryNonce = rememberSaveable { mutableIntStateOf(0) }
@@ -400,7 +404,15 @@ private fun App() {
     val lyricsCache = remember { LinkedHashMap<String, List<LyricLine>?>() }
     var scrobbledId by remember { mutableStateOf<String?>(null) }
     var nowPlayingId by remember { mutableStateOf<String?>(null) }
-    val navStack = remember { androidx.compose.runtime.mutableStateListOf<NavKey>() }
+    val navStack = remember {
+        androidx.compose.runtime.mutableStateListOf<NavKey>().also { list ->
+            restoredNav?.stack?.forEach { e -> list.add(NavKey(e.screen, e.album, e.artistId)) }
+        }
+    }
+    // 导航变化（页面 / 专辑 / 艺人 / 栈长度）时写回 saved state；不随播放进度、歌词等高频状态编码
+    androidx.compose.runtime.SideEffect(screen, openAlbum?.id, selectedArtist?.id, navStack.size) {
+        savedNav.value = encodeNavSnapshot(screen, openAlbum, selectedArtist, navStack.toList())
+    }
     // 转场方向：true = 返回（performBack）。页面转场用它区分"从入口展开"与"收缩回入口"
     var navBack by remember { mutableStateOf(false) }
     // 播放页封面的共享元素 key：从专辑页进入时用专辑 hero 的 key，页面之间是同一个封面在飞；
@@ -409,7 +421,10 @@ private fun App() {
 
     /** 原路返回：回到压栈时的位置（页面 + 专辑上下文），转场按"返回"方向播放 */
     fun performBack() {
-        val prev = navStack.removeLastOrNull() ?: return
+        val (rest, prev) = popNavStack(navStack.toList())
+        if (prev == null) return
+        navStack.clear()
+        navStack.addAll(rest)
         navBack = true
         screen = prev.screen
         openAlbum = prev.album
@@ -695,7 +710,9 @@ private fun App() {
     fun navigate(target: NavKey) {
         if (target.screen == screen && target.album?.id == openAlbum?.id) return
         navBack = false
-        navStack.add(NavKey(screen, openAlbum))
+        val pushed = pushNavStack(navStack.toList(), NavKey(screen, openAlbum))
+        navStack.clear()
+        navStack.addAll(pushed)
         screen = target.screen
         openAlbum = target.album
     }
