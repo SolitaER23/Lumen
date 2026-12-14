@@ -224,6 +224,18 @@ Navigation 3 评估：现有 NavKey + 手写栈已够用，迁移收益主要是
 - [ ] 前台服务通知保留（WorkManager `setForeground`）
 - [ ] 单测：约束满足/不满足时的排队与重试
 
+**进度（2026-12-14，`2363e11`，第 1 步）**：`downloads/DownloadWork.kt` —— 唯一工作 `download-resume`
+（DownloadResumeWorker，CoroutineWorker）+ 约束 CONNECTED / 仅 Wi-Fi 时 UNMETERED / 电池不低 + 30s 指数退避；
+`Downloads.startDownload` 统一登记工作（等待 Wi-Fi 也登记）；`DownloadLogic.hasPendingWork` 与
+`DownloadWork.policy` 均有单测。真机（Pixel 10a，release）：开「仅 Wi-Fi 下载」→ 关 Wi-Fi（移动数据）→
+移除一首后点「下载这首」→ jobscheduler 出现 DownloadResumeWorker 且 `Unsatisfied constraints: CONNECTIVITY`；
+重新开 Wi-Fi 后数秒内自动完成、恢复「已下载」徽标；已恢复开关与 Wi-Fi。
+
+剩余：① worker 需要 `setForeground`（WorkManager 前台通知，复用 lumen_downloads 渠道与进度文案，
+避免后台恢复时无通知/受前台服务启动限制）；② 进程被杀 / 设备重启后的续跑实测（WorkManager 持久化 job 已具备
+但未实测）；③ 是否让 worker 直接承担下载循环（当前传输仍由 Downloads 协程 + DownloadService 前台服务执行，
+worker 作为持久化恢复/约束调度层）。
+
 **依据**：`Downloads.resume()` 只在启动/登录时调用；无 WorkManager 依赖
 **验收**：下载 10 首途中强杀 App，重新联网后自动完成剩余
 **预估**：2–3 天　**风险**：与现有 `Semaphore(2)` 并发模型要对齐，避免双跑
