@@ -49,7 +49,7 @@ cd android
 | 阶段 | 项数 | 已完成 | 状态 |
 | --- | --- | --- | --- |
 | P0 体验与存储 | 6 | 5 | 🔄 进行中 |
-| P1 架构与工程 | 6 | 0 | 🔄 进行中（P1-1 第 6 步） |
+| P1 架构与工程 | 6 | 0 | 🔄 进行中（P1-1 第 7 步） |
 | P2 功能补齐 | 6 | 0 | ⏳ 未开始 |
 | P3 规模化与平台 | 7 | 0 | ⏳ 未开始 |
 | **合计** | **25** | **5** | |
@@ -180,12 +180,15 @@ Settings → Secrets and variables → Actions 添加 `LUMEN_KEYSTORE_BASE64`、
 剩余：登录流程逻辑外移、MainActivity < 600 行（当前约 1462 行）、Player 的状态派生单测
 （本项 Player 用 snapshotFlow 直读 Playback，派生逻辑很少，测试集中在 DownloadUiState / neighborAlbum）。
 - 第 6 步（`c1bb874`）：`ui/AuthRoutes.kt` —— `LegalGate` / `OnboardingGate` / `LoginGate`
-  （本地网络权限 launcher + FLAG_SECURE + 登录页）从 MainActivity 抽出；MainActivity 现约 1378 行。
+  （本地网络权限 launcher + FLAG_SECURE + 登录页）从 MainActivity 抽出。
+- 第 7 步（`d3ab59b`）：`ui/PageTransitions.kt` —— 转场规格 `pageTransitionSpec(...)`（艺人页推入推出、
+  歌词页上下、入口展开/收回、封面共享元素、普通淡入淡出）；`NavKey` 改 public。真机：首页↔专辑↔播放页
+  往返正常（返回恢复原滚动位置），无崩溃。
 
-**备注（2026-12-14）**：< 600 行目标剩余差距较大；主函数仍含主题计算、登录编排 effect、转场与页面路由。
-下一步先拆「页面路由（screenContent ~330 行）+ 转场（~250 行）」，预计降到约 900 行；
-若届时继续追 < 600 行收益已很低，建议把目标调整为「状态全部进 ViewModel + 主函数 ≤ 900 行」，
-并在路线图记录该调整（待确认）。
+**备注（2026-12-14）**：MainActivity 现约 1376 行；还剩页面路由（`screenContent` ~260 行）与主题/效果编排。
+下一步拆路由，预计约 1100 行。原 < 600 行目标还需大量参数搬运、收益递减，
+建议将目标调整为「状态全部进 ViewModel + 页面路由/门禁/设置/转场已拆分，主函数只做装配」。
+若同意，下轮拆完路由后给 P1-1 打勾并进入 P1-2。
 
 **依据**：`MainActivity.kt` 1500 行、几十个 `remember`；`ViewModel` 全仓基本没用
 **验收**：旋转/进程恢复后播放与下载状态不丢；`MainActivity` 行数下降 ≥ 50%
