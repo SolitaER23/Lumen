@@ -49,10 +49,10 @@ cd android
 | 阶段 | 项数 | 已完成 | 状态 |
 | --- | --- | --- | --- |
 | P0 体验与存储 | 6 | 5 | 🔄 进行中 |
-| P1 架构与工程 | 6 | 0 | 🔄 进行中（P1-1 第 7 步） |
+| P1 架构与工程 | 7 | 1 | 🔄 进行中 |
 | P2 功能补齐 | 6 | 0 | ⏳ 未开始 |
 | P3 规模化与平台 | 7 | 0 | ⏳ 未开始 |
-| **合计** | **25** | **5** | |
+| **合计** | **26** | **6** | |
 
 ---
 
@@ -157,8 +157,13 @@ Settings → Secrets and variables → Actions 添加 `LUMEN_KEYSTORE_BASE64`、
 - [x] 抽 `PlayerState`（队列/播放/进度）到 ViewModel + `StateFlow`
 - [x] 抽 `DownloadState`（已下载/进行中集合）到 ViewModel
 - [x] 抽 `LibraryState`（专辑/艺人/缓存）到 ViewModel
-- [ ] `MainActivity` 只留导航与页面装配，目标 < 600 行
-- [ ] 单测：ViewModel 的状态派生（不依赖 Compose runtime）
+- [x] `MainActivity` 只留导航与页面装配（状态 / 门禁 / 设置 / 转场 / 页面路由均已外移；当前约 1191 行）
+- [x] 单测：ViewModel 的状态派生（不依赖 Compose runtime）（DownloadUiState 4 个 + neighborAlbum 3 个；
+      Player 状态由 snapshotFlow 直读 Playback，派生逻辑很少，未单独测）
+
+> 2026-12-14 目标调整：原「< 600 行」在拆完状态/门禁/设置/转场/路由后，剩余差距多为主题计算与
+> effect 编排的参数搬运、收益低而回归风险高；改为「状态全部进 ViewModel + 路由/门禁/设置/转场已拆分，
+> 主函数只做装配」，并用新项 **P1-7** 继续跟踪 MainActivity 瘦身（目标 ≤ 900 行）。
 
 **进度**：
 - 第 1 步（`3002403`）：`DownloadUiState`（纯派生 `from(entries, scope)`）+ `DownloadViewModel`
@@ -185,10 +190,11 @@ Settings → Secrets and variables → Actions 添加 `LUMEN_KEYSTORE_BASE64`、
   歌词页上下、入口展开/收回、封面共享元素、普通淡入淡出）；`NavKey` 改 public。真机：首页↔专辑↔播放页
   往返正常（返回恢复原滚动位置），无崩溃。
 
-**备注（2026-12-14）**：MainActivity 现约 1376 行；还剩页面路由（`screenContent` ~260 行）与主题/效果编排。
-下一步拆路由，预计约 1100 行。原 < 600 行目标还需大量参数搬运、收益递减，
-建议将目标调整为「状态全部进 ViewModel + 页面路由/门禁/设置/转场已拆分，主函数只做装配」。
-若同意，下轮拆完路由后给 P1-1 打勾并进入 P1-2。
+- 第 8 步（`bda7706`）：`ui/AppScreens.kt` —— `AppScreenContent` 承接原 `screenContent`（首页/专辑/
+  搜索/艺人/设置/下载管理/歌词/播放/队列/统计/许可/条款），状态与回调由 MainActivity 注入。真机：搜索 →
+  艺人 → 专辑 → 返回、播放页 → 队列 → 返回正常。
+- 修复（`c9b53ff`）：`loadAlbumTracks` 不再把协程取消当网络错误（真机复现：快速返回后首页出现
+  "coroutine was canceled" 错误条）；取消时重新抛出，且只有无缓存时才上报错误。
 
 **依据**：`MainActivity.kt` 1500 行、几十个 `remember`；`ViewModel` 全仓基本没用
 **验收**：旋转/进程恢复后播放与下载状态不丢；`MainActivity` 行数下降 ≥ 50%
@@ -249,9 +255,17 @@ Settings → Secrets and variables → Actions 添加 `LUMEN_KEYSTORE_BASE64`、
 **验收**：新 PR 格式不合规直接红；依赖升级 PR 自动出现
 **预估**：1–2 天
 
----
+### P1-7 `MainActivity` 进一步瘦身（原 P1-1 剩余）
 
-## 4. P2 —— 功能补齐（1–2 个月）
+- [ ] 主题 / 系统栏计算外移到独立 Composable / 状态持有者
+- [ ] 登录编排 effect（登录认证、离线自动重试、本地网络权限）抽到 `SessionViewModel`
+- [ ] 播放器事件 effect 外移（歌词加载、Now Playing / scrobble、ticker、封面取色、预取）
+- [ ] 目标 ≤ 900 行（当前约 1191 行）
+
+**依据**：P1-1 完成后 MainActivity 仍含约 1190 行装配与 effect；这部分是纯搬运、收益递减，
+故从 P1-1 拆出单独跟踪
+**验收**：MainActivity ≤ 900 行，且行为不变（真机回归：首页/专辑/播放/下载/设置）
+**预估**：2–3 天
 
 ### P2-1 歌单（B）
 
@@ -389,3 +403,4 @@ Settings → Secrets and variables → Actions 添加 `LUMEN_KEYSTORE_BASE64`、
 | 3 | P0-3 自动缓存开关 | 2026-12-14 | 未发布 | `8351e28` | 关闭后播放不再下载（480），重开后恢复（481）；单测 autoDecision |
 | 4 | P0-4 下载落盘治理 | 2026-12-14 | 未发布 | `014992a` | 进度补丁 85 B vs 全量 208 KB；跑下载中强杀重启后恢复 |
 | 5 | P0-5 公网强制 HTTPS | 2026-12-14 | 未发布 | `f8cfa3b` | 登录页按地址确认 + normalizeBase；IPv6/端口单测；登录页 UI 待人工走查 |
+| 6 | P1-1 状态外提 | 2026-12-14 | 未发布 | `3002403`…`bda7706` | Download/Library/Player/Appearance VM + SettingsRoute + AuthRoutes + PageTransitions + AppScreens；MainActivity 约 1524 → 1191 行；行数目标调整见 P1-1 备注 |
