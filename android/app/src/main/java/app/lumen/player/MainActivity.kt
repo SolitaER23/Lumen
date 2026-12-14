@@ -266,9 +266,10 @@ private fun App() {
     var cfg by remember { mutableStateOf(SettingsStore.load(ctx)) }
     var accounts by remember { mutableStateOf<List<app.lumen.player.data.Account>>(emptyList()) }
     var activeAccountId by remember { mutableStateOf<String?>(null) }
-    var albums by remember { mutableStateOf<List<Album>>(emptyList()) }
-    var loading by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    // 曲库状态（专辑列表 / 加载中 / 错误）由 LibraryViewModel 持有；登录与刷新逻辑仍在本文件
+    val albums by libraryVm.albums.collectAsState()
+    val loading by libraryVm.loading.collectAsState()
+    val error by libraryVm.error.collectAsState()
     var loggedIn by remember { mutableStateOf(false) }
     var offline by remember { mutableStateOf(false) }
     var loginNonce by remember { mutableStateOf(0) }
@@ -408,55 +409,58 @@ private fun App() {
 
     suspend fun loadAlbums(c: ServerConfig, useCache: Boolean = true) {
         if (useCache && albums.isEmpty()) {
-            val cached = withContext(Dispatchers.IO) { AlbumCache.load(ctx) }
-            if (cached.isNotEmpty()) albums = cached
+            val cached = libraryVm.cachedAlbums()
+            if (cached.isNotEmpty()) libraryVm.setAlbums(cached)
         }
-        loading = albums.isEmpty()
-        error = null
+        libraryVm.setLoading(albums.isEmpty())
+        libraryVm.setError(null)
         var attempt = 0
         while (attempt < 3) {
             try {
-                albums = withContext(Dispatchers.IO) { SubsonicClient(c).albums() }
-                error = null
-                withContext(Dispatchers.IO) { AlbumCache.save(ctx, albums) }
+                val fetched = withContext(Dispatchers.IO) { SubsonicClient(c).albums() }
+                libraryVm.setAlbums(fetched)
+                libraryVm.setError(null)
+                libraryVm.saveAlbums(fetched)
                 break
             } catch (e: Exception) {
-                error = e.message ?: L10n.t("加载失败")
+                libraryVm.setError(e.message ?: L10n.t("加载失败"))
                 attempt++
                 if (attempt < 3) delay(800L * attempt) // 退避后重试
             }
         }
-        loading = false
+        libraryVm.setLoading(false)
     }
 
     // 登录尝试与表单状态解耦：每次提交（loginNonce）都重新认证；
     // 失败后保持登录页并恢复按钮，成功后才进入主界面。
     LaunchedEffect(loginNonce, cfg) {
         if (!loggedIn && cfg.complete) {
-            loading = true
-            error = null
+            libraryVm.setLoading(true)
+            libraryVm.setError(null)
             try {
                 val list = kotlinx.coroutines.withTimeoutOrNull(20_000) {
                     withContext(Dispatchers.IO) { SubsonicClient(cfg).albums() }
                 }
                 if (list == null) {
                     // 服务器不可达：保留会话，用本地缓存进入离线模式，而不是退回登录页
-                    val cached = withContext(Dispatchers.IO) { AlbumCache.load(ctx) }
+                    val cached = libraryVm.cachedAlbums()
                     if (cached.isNotEmpty()) {
-                        albums = cached
+                        libraryVm.setAlbums(cached)
                         offline = true
-                        error = null
+                        libraryVm.setError(null)
                         loggedIn = true
                     } else {
-                        error = L10n.tf(
-                            "连接超时，且本机还没有曲库缓存。请检查网络后重试",
-                            "Connection timed out and no local library cache exists. Check your network and retry.",
+                        libraryVm.setError(
+                            L10n.tf(
+                                "连接超时，且本机还没有曲库缓存。请检查网络后重试",
+                                "Connection timed out and no local library cache exists. Check your network and retry.",
+                            ),
                         )
                         loggedIn = false
                     }
                 } else {
-                    albums = list
-                    withContext(Dispatchers.IO) { AlbumCache.save(ctx, list) }
+                    libraryVm.setAlbums(list)
+                    libraryVm.saveAlbums(list)
                     // 认证已成功，此时才把凭据写盘；写不进去要明确告知（否则下次启动会「丢密码」）
                     if (!SettingsStore.save(ctx, cfg)) {
                         android.widget.Toast.makeText(
@@ -471,24 +475,24 @@ private fun App() {
                     app.lumen.player.data.Accounts.ensure(ctx, cfg)
                     accounts = app.lumen.player.data.Accounts.list(ctx)
                     activeAccountId = app.lumen.player.data.Accounts.activeId(ctx)
-                    error = null
+                    libraryVm.setError(null)
                     offline = false
                     loggedIn = true
                     // 仅刷新曲库；端侧分析功能已在 0.90.0 移除
                 }
             } catch (e: Exception) {
-                val cached = withContext(Dispatchers.IO) { AlbumCache.load(ctx) }
+                val cached = libraryVm.cachedAlbums()
                 if (cached.isNotEmpty()) {
-                    albums = cached
+                    libraryVm.setAlbums(cached)
                     offline = true
-                    error = null
+                    libraryVm.setError(null)
                     loggedIn = true
                 } else {
-                    error = loginErrorMessage(e)
+                    libraryVm.setError(loginErrorMessage(e))
                     loggedIn = false
                 }
             } finally {
-                loading = false
+                libraryVm.setLoading(false)
             }
         }
     }
@@ -515,9 +519,9 @@ private fun App() {
                 withContext(Dispatchers.IO) { runCatching { SubsonicClient(cfg).albums() }.getOrNull() }
             }
             if (ok != null) {
-                albums = ok
+                libraryVm.setAlbums(ok)
                 offline = false
-                withContext(Dispatchers.IO) { AlbumCache.save(ctx, ok) }
+                libraryVm.saveAlbums(ok)
                 // 恢复联网只刷新曲库（分析功能已移除）
                 break
             }
@@ -577,12 +581,14 @@ private fun App() {
         if (granted && pending != null) {
             // 同样先验证后落盘（成功后由下面的认证流程写盘）
             cfg = pending
-            error = null
+            libraryVm.setError(null)
             loginNonce += 1
         } else if (!granted) {
-            error = L10n.tf(
-                "未授予「本地网络」权限，无法连接局域网服务器。请在设置中允许后重试。",
-                "Local Network permission denied; LAN servers are unreachable.",
+            libraryVm.setError(
+                L10n.tf(
+                    "未授予「本地网络」权限，无法连接局域网服务器。请在设置中允许后重试。",
+                    "Local Network permission denied; LAN servers are unreachable.",
+                ),
             )
         }
     }
@@ -631,7 +637,7 @@ private fun App() {
                         }
                     },
                 ) { c ->
-                    error = null
+                    libraryVm.setError(null)
                     // Android 17：先确保本地网络权限，再发起连接；授权成功后自动重试
                     val needsLocalNetwork = Build.VERSION.SDK_INT >= 37 &&
                         ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_LOCAL_NETWORK) !=
@@ -644,7 +650,7 @@ private fun App() {
                         }
                     } else {
                         // 先验证再落盘：连接成功后才写凭据，避免打错的地址/密码被持久化
-                        loading = true
+                        libraryVm.setLoading(true)
                         cfg = c
                         loginNonce += 1
                     }
@@ -685,7 +691,6 @@ private fun App() {
     fun reloadForAccount(c: ServerConfig) {
         // 先停播并清空队列，避免旧账号的曲目/进度串到新账号
         app.lumen.player.playback.PlaybackEngine.get(ctx).stopAndClear()
-        albums = emptyList()
         libraryVm.clearForAccountSwitch()
         openAlbum = null
         selectedArtist = null
@@ -708,9 +713,11 @@ private fun App() {
     fun addAccount(base: String, user: String, password: String) {
         val a = app.lumen.player.data.Accounts.add(ctx, base, user, password)
         if (a == null) {
-            error = L10n.tf(
-                "无法安全保存该账号的密码（系统密钥库不可用）。请解锁设备后重试。",
-                "Could not securely store this account's password (keystore unavailable). Unlock the device and retry.",
+            libraryVm.setError(
+                L10n.tf(
+                    "无法安全保存该账号的密码（系统密钥库不可用）。请解锁设备后重试。",
+                    "Could not securely store this account's password (keystore unavailable). Unlock the device and retry.",
+                ),
             )
             return
         }
@@ -736,9 +743,11 @@ private fun App() {
         scope.launch {
             val wiped = runCatching { app.lumen.player.local.LocalData.wipe(ctx) }
             wiped.onFailure {
-                error = L10n.tf(
-                    "清除数据失败：" + (it.message ?: ""),
-                    "Failed to wipe data: " + (it.message ?: ""),
+                libraryVm.setError(
+                    L10n.tf(
+                        "清除数据失败：" + (it.message ?: ""),
+                        "Failed to wipe data: " + (it.message ?: ""),
+                    ),
                 )
             }
             // 排序方式和首页滚动位置一样属于「本机数据」：清盘成功后在内存里也回到默认，
@@ -751,8 +760,8 @@ private fun App() {
             }
             cfg = ServerConfig("", "", "")
             loggedIn = false
-            loading = false
-            albums = emptyList()
+            libraryVm.setLoading(false)
+            libraryVm.setAlbums(emptyList())
             accounts = emptyList()
             activeAccountId = null
             navStack.clear()
@@ -813,10 +822,8 @@ private fun App() {
                             runCatching { client.albums() }.getOrNull()
                         }
                         if (!fetched.isNullOrEmpty()) {
-                            albums = fetched
-                            withContext(Dispatchers.IO) {
-                                runCatching { app.lumen.player.data.AlbumCache.save(ctx, fetched) }
-                            }
+                            libraryVm.setAlbums(fetched)
+                            libraryVm.saveAlbums(fetched)
                             list = fetched
                         }
                     }
@@ -1204,7 +1211,7 @@ private fun App() {
                             // 登出 = 断开当前连接：停播、清队列与凭据，但保留账号列表与外观偏好
                             runCatching { playback.stopAndClear() }
                             app.lumen.player.data.SettingsStore.clearCredentials(ctx)
-                            albums = emptyList()
+                            libraryVm.setAlbums(emptyList())
                             lyrics = null
                             lyricsTrackId = null
                             nowPlayingId = null
@@ -1214,8 +1221,8 @@ private fun App() {
                             screen = 0
                             cfg = ServerConfig("", "", "")
                             loggedIn = false
-                            loading = false
-                            error = null
+                            libraryVm.setLoading(false)
+                            libraryVm.setError(null)
                         },
                     )
                     key.screen == 15 -> DownloadsScreen(
@@ -1337,7 +1344,7 @@ private fun App() {
                             LaunchedEffect(album.id) {
                                 libraryVm.loadAlbumTracks(album.id, client) { e ->
                                     android.util.Log.e("LumenAlbum", "album=${album.id} fetch failed", e)
-                                    error = e.message
+                                    libraryVm.setError(e.message)
                                 }
                             }
                         }

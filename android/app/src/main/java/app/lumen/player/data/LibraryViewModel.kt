@@ -6,6 +6,8 @@ import androidx.lifecycle.AndroidViewModel
 import app.lumen.player.ui.HomeCache
 import app.lumen.player.util.Logx
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 
 /**
@@ -20,9 +22,35 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     val albumTracks = mutableStateMapOf<String, List<Track>>()
     val homeCache = HomeCache()
 
+    private val _albums = MutableStateFlow<List<Album>>(emptyList())
+
+    /** 曲库专辑列表（登录/刷新/切换账号由 MainActivity 通过 [setAlbums] 更新）。 */
+    val albums: StateFlow<List<Album>> = _albums
+
+    private val _loading = MutableStateFlow(false)
+    val loading: StateFlow<Boolean> = _loading
+
+    private val _error = MutableStateFlow<String?>(null)
+
+    /** 登录 / 曲库加载的错误提示。 */
+    val error: StateFlow<String?> = _error
+
+    fun setAlbums(albums: List<Album>) {
+        _albums.value = albums
+    }
+
+    fun setLoading(value: Boolean) {
+        _loading.value = value
+    }
+
+    fun setError(message: String?) {
+        _error.value = message
+    }
+
     fun clearForAccountSwitch() {
         albumTracks.clear()
         homeCache.artists = emptyList()
+        setAlbums(emptyList())
     }
 
     /** 冷启动/登录时的曲库磁盘缓存。 */
