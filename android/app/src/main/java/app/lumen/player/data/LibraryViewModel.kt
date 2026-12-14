@@ -83,8 +83,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     "album=$albumId tracks=${it.size} discs=${it.map { t -> t.disc }.distinct()}",
                 )
             }
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            // 离开页面导致协程取消：不是网络错误，不能报错到首页/全局错误提示
+            throw c
         } catch (e: Exception) {
-            onNetworkError(e)
+            // 与原实现一致：有缓存就静默回退缓存，只有完全没有缓存时才上报错误
+            if (cached == null) onNetworkError(e)
             return cached
         }
         if (fetched.isNotEmpty()) {
